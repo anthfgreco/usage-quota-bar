@@ -16,7 +16,7 @@ The compact status bar shows the remaining quota, time left, pace delta when out
 🟡 Codex  27% (1d) 🧊+11 ↺4
 ```
 
-Use **Usage Quota Bar: Refresh Now** in the Command Palette for a fresh reading. [Quota calculations and preview history](docs/codex-weekly.md)
+Use **Usage Quota Bar: Refresh Now** in the Command Palette for a fresh reading. [Quota calculations and preview history](https://github.com/anthfgreco/usage-quota-bar/blob/main/docs/codex-weekly.md)
 
 ## Install
 
@@ -24,8 +24,7 @@ In VS Code: `Ctrl+Shift+P` → `Extensions: Install from VSIX…` → choose the
 
 ## Build
 
-Run `npm install` once, then `npm run build:vsix`. This creates
-`usage-quota-bar-<version>.vsix` using the standard VS Code extension packager.
+With Node 22 or newer, run `npm ci`, `npm test`, then `npm run build:vsix`. The package is written to `usage-quota-bar-<version>.vsix`. The offline fallback, `bash build-vsix.sh`, uses Node and the `zip` command. Both packagers use the shipping file list in `package.json`.
 
 ## Requirements
 

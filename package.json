@@ -2,7 +2,7 @@
   "name": "usage-quota-bar",
   "displayName": "Usage Quota Bar (Claude + Codex)",
   "description": "Claude Code (5h + 7d) and Codex (weekly) subscription quota in the VS Code status bar — quiet, pace-aware, % remaining, not dollars.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "publisher": "achromichat",
   "license": "MIT",
   "engines": {
@@ -34,9 +34,17 @@
     "onStartupFinished"
   ],
   "main": "./extension.js",
+  "files": [
+    "extension.js",
+    "lib.js",
+    "quota.js",
+    "weekly.js",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build:vsix": "vsce package --no-dependencies",
-    "test": "node test/tooltip-refresh.test.js && node test/lib.test.js && node test/refresh.test.js && node test/codex.test.js"
+    "test": "node --test \"test/*.test.js\""
   },
   "contributes": {
     "commands": [
@@ -59,7 +67,7 @@
           "default": 50,
           "minimum": 0,
           "maximum": 100,
-          "description": "5h window reveals at/below this remaining %% (it also reveals earlier if you're burning faster than pace)."
+          "description": "Show the 5h window at or below this remaining percentage. It also appears when usage is ahead of pace."
         },
         "usageQuotaBar.paceTolerance": {
           "type": "number",
