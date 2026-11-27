@@ -193,18 +193,7 @@ eq("fmtSigned -6", L.fmtSigned(-6.08), "−6");
 eq("fmtSigned +41", L.fmtSigned(40.6), "+41");
 eq("fmtSigned zero", L.fmtSigned(0), "±0");
 
-// workweek helpers (Mon–Fri = 100%, Sat–Sun = 0%)
-const MON_NOON = new Date(2026, 6, 13, 12, 0, 0).getTime();
-eq("workdays left 4.5d", L.workdaySecondsLeft(508511, MON_NOON), 4.5 * 86400);
-eq("fmtWorkdays 4.5", L.fmtWorkdays(4.5 * 86400), "4.5 wd");
-eq("fmtWorkdays 1", L.fmtWorkdays(86400), "1 wd");
-eq("fmtWorkdays 0", L.fmtWorkdays(0), "0 wd");
-eq("workweek target 90%", Math.round(L.workweekPaceLine(508511, 604800, MON_NOON)), 90);
-const SAT_MORN = new Date(2026, 6, 18, 10, 0, 0).getTime();
-const SUN_EVE = new Date(2026, 6, 19, 18, 0, 0).getTime();
-const WED_NOON = new Date(2026, 6, 22, 12, 0, 0).getTime();
-eq("weekend freeze target Sat", Math.round(L.workweekPaceLine((WED_NOON - SAT_MORN) / 1000, 604800, SAT_MORN)), 50);
-eq("weekend freeze target Sun", Math.round(L.workweekPaceLine((WED_NOON - SUN_EVE) / 1000, 604800, SUN_EVE)), 50);
+const MON_NOON = new Date(2026, 6, 13, 12).getTime();
 
 // bar segment — 100% true 7-day math (no 🗓, credits after glyph, ↺ when on pace, hidden at 0)
 eq("segment hot+credits", L.codexSegment(78, 508511, 604800, 5, 4), "78% (5d) 🔥−6 ↺4");
@@ -246,63 +235,86 @@ const red = L.parseCreditsDetail({
   ],
 });
 eq("redeemed credits excluded", red.nearestExpiry, Date.parse("2026-07-20T00:00:00Z"));
-eq("empty credits detail", JSON.stringify(L.parseCreditsDetail({})), JSON.stringify({ count: 0, nearestExpiry: null }));
-eq("malformed credits detail", JSON.stringify(L.parseCreditsDetail(null)), JSON.stringify({ count: 0, nearestExpiry: null }));
+eq("empty credits have no deadlines", L.parseCreditsDetail(null).expiries.length, 0);
+const deadlines = L.parseCreditsDetail({ credits: [
+  { status: "available", expires_at: "2026-12-07T17:00:00Z" },
+  { status: "available", expires_at: "2026-11-30T18:00:00-05:00" },
+  { status: "available", expires_at: "2026-11-30T23:00:00Z" },
+  { status: "available", expires_at: null },
+  { status: "available", expires_at: "invalid" },
+  { status: "redeemed", expires_at: "2026-11-28T20:00:00Z" },
+  null,
+] });
+eq("undated available credits count", deadlines.count, 5);
+eq("identical instants grouped and sorted", JSON.stringify(deadlines.expiries), JSON.stringify([
+  { at: Date.parse("2026-11-30T23:00:00Z"), count: 2 },
+  { at: Date.parse("2026-12-07T17:00:00Z"), count: 1 },
+]));
 
-// weekly tooltip — Option 1 parallel layout (header + 7-day + Mon–Fri + resets)
 const WD = { weekly: { rem: 78, reset: 508511, win: 604800 }, resets: 4 };
 const wt = L.tooltipForCodexWeekly("Codex", WD, MON_NOON, 5);
-eq("weekly tooltip header line", wt.split("\n")[0].startsWith("Codex — 78% left (resets "), true);
-eq("weekly tooltip 7-day row", wt.includes("7-day (5d 21h left): 🔥 -6% vs 84% target · 13.3%/day"), true);
-eq("weekly tooltip Mon-Fri row", wt.includes("Mon–Fri (4.5 wd left): 🔥 -12% vs 90% target · 17.3%/wd"), true);
-eq("weekly tooltip resets", wt.includes("↺ 4 resets available"), true);
-eq("weekly tooltip singular reset",
-  L.tooltipForCodexWeekly("Codex", { ...WD, resets: 1 }, MON_NOON, 5).includes("↺ 1 reset available"), true);
-eq("weekly tooltip no calendar icon", wt.includes("🗓"), false);
-eq("weekly tooltip no spark line", wt.includes("⚡"), false);
-const exp = MON_NOON + 3.4 * 86400000;
-const wtExp = L.tooltipForCodexWeekly("Codex", { ...WD, resetsExpiry: exp }, MON_NOON, 5);
-eq("weekly tooltip appends nearest expiry",
-  wtExp.includes(`↺ 4 resets available · nearest expires ${L.fmtDateShort(exp)} (${L.daysUntil(exp, MON_NOON)}d)`), true);
-const wtNoExp = L.tooltipForCodexWeekly("Codex", WD, MON_NOON, 5);
-eq("weekly tooltip without expiry unchanged", wtNoExp.includes("↺ 4 resets available"), true);
-eq("weekly tooltip without expiry has no nearest", wtNoExp.includes("nearest expires"), false);
-// on-pace copy, no resets lines when absent
-const wtOn = L.tooltipForCodexWeekly("Codex",
-  { weekly: { rem: 55, reset: 336960, win: 604800 }, resets: null }, MON_NOON, 5);
-eq("on-pace copy", wtOn.includes("on track ("), true);
-eq("no resets line when null", wtOn.includes("↺"), false);
-eq("no spark line when null", wtOn.includes("⚡"), false);
+const sampleAt = new Date(2026, 10, 27, 14, 22, 30).getTime();
+const refillAt = new Date(2026, 10, 28, 17, 59).getTime();
+const early = new Date(2026, 10, 28, 16).getTime();
+const monday = new Date(2026, 10, 30, 18).getTime();
+const nextMonday = new Date(2026, 11, 7, 12).getTime();
+const sample = {
+  weekly: { rem: 27, reset: (refillAt - sampleAt) / 1000, resetAt: refillAt, win: 604800 },
+  resets: 4,
+  creditExpiries: [{ at: nextMonday, count: 1 }, { at: monday, count: 2 }, { at: early, count: 1 }],
+};
+const show = changes => L.tooltipForCodexWeekly("Codex", { ...sample, ...changes }, sampleAt);
+const svgOf = tip => Buffer.from(tip.match(/base64,([A-Za-z0-9+/=]+)/)[1], "base64").toString();
+const full = show({});
+const svg = svgOf(full);
+eq("daily budget and credit balance", full.includes("Budget **23.5%/day** · 4 reset credits"), true);
+eq("refill countdown", full.includes("**Codex · 27% left** · refills in **1d 3h**"), true);
+eq("weekly pace and signed point delta", full.includes("7-day target **16% left** · surplus **+11 pts**"), true);
+eq("refill-day gap", full.includes("1 credit expires **1h 59m before** the refill."), true);
+eq("two in-range credit days", (svg.match(/<circle /g) || []).length, 2);
+eq("credit on refill day stacks under diamond", svg.includes('cx="61.5" cy="57"'), true);
+eq("last day in strip crosses month", svg.includes('>3</text>'), true);
+eq("numbered group in strip", svg.includes('font-size="10.5" font-weight="600">2</text>'), true);
+const rows = full.split("\n").filter(row => /^[○◆]/.test(row));
+eq("ledger order includes all dates", rows.map(row => row[0]).join(""), "○◆○○");
+eq("later deadline beyond strip", rows[3].startsWith("○ **Later · "), true);
+eq("grouped deadline shown in ledger", rows[2].endsWith("2 credits expire  "), true);
+const sameDay = show({ creditExpiries: [{ at: early, count: 1 }, { at: early + 60000, count: 1 }] });
+eq("different times on same date get two ledger rows", (sameDay.match(/^○/gm) || []).length, 2);
+eq("different times on same date share one ring", (svgOf(sameDay).match(/<circle /g) || []).length, 1);
+eq("credit immediately after refill", show({ creditExpiries: [{ at: refillAt + 90000, count: 1 }] }).includes("**1m after**"), true);
+eq("simultaneous credit and refill", show({ creditExpiries: [{ at: refillAt, count: 2 }] }).includes("2 credits expire **at** the refill."), true);
+const nearestOnly = show({ creditExpiries: undefined, resetsExpiry: monday });
+eq("nearest-only snapshot keeps its uncertainty", nearestOnly.includes("First credit expires (within 4d)"), true);
+eq("undated credits still appear in balance", show({ creditExpiries: [] }).includes("4 reset credits"), true);
+eq("no invented dates with no detail", /^○/m.test(show({ creditExpiries: [] })), false);
+eq("expired credits hidden", /^○/m.test(show({ creditExpiries: [{ at: sampleAt, count: 1 }] })), false);
+eq("zero balance ignores stale deadlines", /^○/m.test(show({ resets: 0 })), false);
+const atZero = show({ weekly: { rem: 0, reset: 302400, win: 604800 } });
+eq("exhausted quota keeps zero daily budget", atZero.includes("Budget **0.0%/day**"), true);
+eq("deficit sign", atZero.includes("deficit **−50 pts**"), true);
+eq("exact target", show({ weekly: { rem: 50, reset: 302400, win: 604800 } }).includes("on pace **0 pts**"), true);
+const elapsed = show({ weekly: { rem: 27, reset: 0, win: 604800 }, resets: null });
+eq("elapsed refill stays constant", elapsed.includes("refills soon"), true);
+eq("elapsed window has no fabricated strip or budget", /base64|%\/day/.test(elapsed), false);
+const missing = show({ weekly: { rem: 50, reset: null, win: 604800 }, resets: null });
+eq("unknown refill is explicit", missing.includes("refill time unknown"), true);
+const absolute = L.parseCodexUsage({
+  rate_limit: { primary_window: { used_percent: 73, reset_at: refillAt / 1000, reset_after_seconds: 1 } },
+}, 200, sampleAt).weekly;
+eq("absolute refill time takes priority", absolute.reset, (refillAt - sampleAt) / 1000);
+eq("absolute refill timestamp retained", absolute.resetAt, refillAt);
 
-// weekend reset fallback (0 wd left before Sunday reset)
-const wtWeekend = L.tooltipForCodexWeekly("Codex",
-  { weekly: { rem: 18, reset: 36000, win: 604800 }, resets: null }, SAT_MORN, 5);
-eq("weekend 0 wd workweek line", wtWeekend.includes("Mon–Fri (0 wd left): 🧊 +18% vs 0% target · weekend bonus"), true);
-
-// 0% pace delta cases (exact 0%, fractional ±0.4% rounding to 0%, 7d cool + Mon-Fri 0%, and 0% remaining quota)
-const wtWdZero = L.tooltipForCodexWeekly("Codex",
-  { weekly: { rem: 90, reset: 508511, win: 604800 }, resets: null }, MON_NOON, 5);
-eq("workweek exact 0% delta", wtWdZero.includes("Mon–Fri (4.5 wd left): on track (0%) vs 90% target · 20.0%/wd"), true);
-
-// Wed 8:25 PM -> Fri 6:20 PM (1d 21h 55m = 165300s, 1.91 wd): 7-day is +11% cool (target 27%), Mon–Fri is 0% on track (target 38%)
-const WED_EVE = new Date(2026, 10, 11, 20, 25, 0).getTime();
-const wtWed = L.tooltipForCodexWeekly("Codex",
-  { weekly: { rem: 38, reset: 165300, win: 604800 }, resets: 2 }, WED_EVE, 5);
-eq("Wed->Fri 7d cool +11%", wtWed.includes("7-day (1d 21h left): 🧊 +11% vs 27% target · 19.9%/day"), true);
-eq("Wed->Fri Mon-Fri 0% on track (fractional -0.26% rounds to 0%)",
-  wtWed.includes("Mon–Fri (1.9 wd left): on track (0%) vs 38% target · 19.9%/wd"), true);
-
-// Exact 0% on 7-day AND Mon–Fri simultaneously (50% left at midpoint: Wed 12:00 -> Sat 00:00 has 3.5d / 2.5wd when window resets Fri 24:00)
-const wt7dZero = L.tooltipForCodexWeekly("Codex",
-  { weekly: { rem: 50, reset: 302400, win: 604800 }, resets: null }, MON_NOON, 5);
-eq("7-day exact 0% delta", wt7dZero.includes("7-day (3d 12h left): on track (0%) vs 50% target · 14.3%/day"), true);
-
-// 0% remaining quota (exhausted)
-const wtRemZero = L.tooltipForCodexWeekly("Codex",
-  { weekly: { rem: 0, reset: 165300, win: 604800 }, resets: 1 }, WED_EVE, 5);
-eq("0% remaining header", wtRemZero.split("\n")[0].startsWith("Codex — 0% left (resets "), true);
-eq("0% remaining 7-day row", wtRemZero.includes("7-day (1d 21h left): 🔥 -27% vs 27% target · 0.0%/day"), true);
-eq("0% remaining Mon-Fri row", wtRemZero.includes("Mon–Fri (1.9 wd left): 🔥 -38% vs 38% target · 0.0%/wd"), true);
+// Day columns use local dates even when a daylight-saving change shortens the week.
+const beforeDst = new Date(2026, 2, 7, 23, 45).getTime();
+const afterDst = new Date(2026, 2, 9, 0, 15).getTime();
+const outsideStrip = new Date(2026, 2, 14, 0, 1).getTime();
+const acrossDst = L.tooltipForCodexWeekly("Codex", {
+  weekly: { rem: 90, reset: (outsideStrip - beforeDst) / 1000, win: 604800 },
+  resets: 1, creditExpiries: [{ at: afterDst, count: 1 }],
+}, beforeDst);
+eq("deadline two calendar dates ahead is in the third column", svgOf(acrossDst).includes('cx="105"'), true);
+eq("refill seven calendar dates ahead is listed as later", acrossDst.includes("◆ **Later · "), true);
 
 // weekly rewrite gate
 const gw1 = L.nextTooltipWeekly(null, "Codex", WD, MON_NOON, 5);

@@ -233,32 +233,43 @@ async function fetchCodex() {
   });
   let j;
   try { j = JSON.parse(res.body); } catch (_) { return { error: `bad response (HTTP ${res.status})` }; }
-  return L.parseCodexUsage(j, res.status);
+  const observedAt = Date.now();
+  const data = L.parseCodexUsage(j, res.status, observedAt);
+  if (data.weekly) {
+    data.observedAt = observedAt;
+    if (data.resets > 0) {
+      data.creditExpiries = await fetchCreditExpiries(auth.account || auth.access, data.resets, headers);
+    } else creditsCache = null;
+  }
+  return data;
 }
 
-// Reset-credit details live on a separate endpoint. Credits change rarely, so
-// don't hit it every 60s refresh: refetch only when the count from the main
-// usage call changes, or hourly as a staleness backstop. Failures keep the
-// count-only tooltip line (cache marked fresh so we don't hammer a broken
-// endpoint every tick).
-let creditsCache = { key: null, at: 0, nearestExpiry: null };
-async function fetchCodexCreditsExpiry(count) {
-  if (creditsCache.key === count && Date.now() - creditsCache.at < 3600e3)
-    return creditsCache.nearestExpiry;
-  creditsCache = { key: count, at: Date.now(), nearestExpiry: creditsCache.nearestExpiry };
-  try {
-    const auth = readCodexAuth();
-    if (!auth || !auth.access) return creditsCache.nearestExpiry;
-    const headers = { authorization: `Bearer ${auth.access}` };
-    if (auth.account) headers["chatgpt-account-id"] = auth.account;
-    const res = await request({
-      method: "GET", hostname: "chatgpt.com",
-      path: "/backend-api/wham/rate-limit-reset-credits", headers,
-    });
-    const det = L.parseCreditsDetail(JSON.parse(res.body));
-    creditsCache.nearestExpiry = det.nearestExpiry;
-  } catch (_) {}
-  return creditsCache.nearestExpiry;
+// Reuse the same account's schedule until its balance changes, a deadline passes, or an hour elapses.
+let creditsCache = null;
+function fetchCreditExpiries(account, count, headers) {
+  const now = Date.now();
+  if (creditsCache?.account === account && creditsCache.count === count && now < creditsCache.until)
+    return creditsCache.promise;
+
+  const entry = { account, count, until: now + 3600e3 };
+  entry.promise = request({
+    method: "GET", hostname: "chatgpt.com",
+    path: "/backend-api/wham/rate-limit-reset-credits", headers,
+  }).then(res => {
+    if (res.status !== 200) throw new Error("Credit details unavailable");
+    const { expiries } = L.parseCreditsDetail(JSON.parse(res.body));
+    const upcoming = expiries.filter(expiry => expiry.at > now);
+    if (upcoming.reduce((sum, expiry) => sum + expiry.count, 0) > count) {
+      throw new Error("Credit balance changed during refresh");
+    }
+    if (upcoming.length) entry.until = Math.min(entry.until, upcoming[0].at);
+    return upcoming;
+  }).catch(() => {
+    entry.until = now + 5 * 60000;
+    return [];
+  });
+  creditsCache = entry;
+  return entry.promise;
 }
 
 // ---- status bar (one item per provider) ----------------------------------
@@ -290,10 +301,21 @@ function renderProvider(it, name, d, fiveFloor, nowMs = Date.now()) {
 // Codex went weekly-only (July 2026): one always-on segment — dot, remaining %,
 // days left, pace glyph, reset credits. No 🗓: a single limit needs no icon
 // anchor. Legacy two-window accounts fall back to the reveal-gated renderer.
-function renderCodex(it, name, d, opt, nowMs = Date.now()) {
-  if (d.five || d.seven) return renderProvider(it, name, d, opt.fiveFloor, nowMs);
-  const t = L.nextTooltipWeekly(tipSnaps[name] || null, name, d, nowMs, opt.tol);
-  if (t) { it.tooltip = t.tooltip; tipSnaps[name] = t.snap; }
+function renderCodex(it, name, d, opt, nowMs = d.observedAt ?? Date.now()) {
+  if (d.five || d.seven) {
+    if (it.accessibilityInformation) it.accessibilityInformation = undefined;
+    return renderProvider(it, name, d, opt.fiveFloor, nowMs);
+  }
+  const kind = vscode.window.activeColorTheme.kind;
+  const light = kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight;
+  const t = L.nextTooltipWeekly(tipSnaps[name], name, d, nowMs, opt.tol, light);
+  if (t) {
+    // VS Code otherwise reads the embedded SVG data URL as part of the status item's name.
+    const summary = t.tooltip.split("\n\n", 1)[0].replace(/\*\*/g, "").replace(/ · |  \n/g, ", ");
+    it.accessibilityInformation = d.error ? undefined : { label: summary };
+    it.tooltip = d.error ? t.tooltip : new vscode.MarkdownString(t.tooltip);
+    tipSnaps[name] = t.snap;
+  }
   if (d.error) {
     it.text = `⚪ ${name} —`;
     it.color = colorFor(null);
@@ -304,14 +326,11 @@ function renderCodex(it, name, d, opt, nowMs = Date.now()) {
   it.color = colorFor(w.rem);
 }
 
-async function loadCodexData() {
-  const d = await fetchCodex();
-  if (d.weekly && d.resets > 0) d.resetsExpiry = await fetchCodexCreditsExpiry(d.resets);
-  else d.resetsExpiry = null;
-  return d;
-}
+let refreshNumber = 0;
+let lastWeeklySample;
 
 async function refresh() {
+  const current = ++refreshNumber;
   const cfg = vscode.workspace.getConfiguration("usageQuotaBar");
   const fiveFloor = cfg.get("fiveFloor", 50);
 
@@ -321,12 +340,20 @@ async function refresh() {
     catch (e) { renderProvider(items.claude, "Claude", { error: e.message }, fiveFloor); }
   } else items.claude.hide();
 
+  if (current !== refreshNumber) return;
   if (cfg.get("showCodex", true)) {
     items.codex.show();
     const opt = { tol: cfg.get("paceTolerance", 5), fiveFloor };
-    try { renderCodex(items.codex, "Codex", await loadCodexData(), opt); }
-    catch (e) { renderCodex(items.codex, "Codex", { error: e.message }, opt); }
-  } else items.codex.hide();
+    let data;
+    try { data = await fetchCodex(); }
+    catch (e) { data = { error: e.message }; }
+    if (current !== refreshNumber) return;
+    lastWeeklySample = data.weekly ? { data, opt } : null;
+    renderCodex(items.codex, "Codex", data, opt);
+  } else {
+    lastWeeklySample = null;
+    items.codex.hide();
+  }
 }
 
 let timer = null;
@@ -346,6 +373,9 @@ function activate(context) {
   }
   context.subscriptions.push(
     vscode.commands.registerCommand("usageQuotaBar.refresh", refresh),
+    vscode.window.onDidChangeActiveColorTheme(() => {
+      if (lastWeeklySample) renderCodex(items.codex, "Codex", lastWeeklySample.data, lastWeeklySample.opt);
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("usageQuotaBar")) { scheduleLoop(); refresh(); }
     })
@@ -359,4 +389,4 @@ function deactivate() { if (timer) clearInterval(timer); }
 module.exports = { activate, deactivate };
 // test hooks (VS Code only invokes activate/deactivate; exposing these is harmless and
 // lets the credential/refresh paths be exercised without a VS Code host).
-module.exports._internal = { readClaudeCreds, refreshClaudeToken, fetchClaude, parseClaudeCreds, renderProvider, fetchCodex, fetchCodexCreditsExpiry, renderCodex, loadCodexData };
+module.exports._internal = { readClaudeCreds, refreshClaudeToken, fetchClaude, parseClaudeCreds, renderProvider, fetchCodex, renderCodex };

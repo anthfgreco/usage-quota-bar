@@ -2,42 +2,21 @@
 
 A tiny VS Code status-bar indicator for your Claude Code and Codex subscription quota.
 
-This fork keeps the original lightweight behavior but makes Codex pacing easier to manage:
+Hover over Codex to see how much weekly quota you can spend per day and which reset credits expire before the next refill.
 
-- Spark is omitted from the Codex tooltip.
-- Pace delta is shown as a signed percentage, e.g. `+2%` or `-8%`.
-- Off-pace status-bar states include the delta directly, e.g. `🔥−8` / `🧊+9`.
-- Hover shows precise time left, e.g. `6d 14h left`, while the status bar stays compact at `(6d)`.
-- Hover shows the current 7-day target remaining percentage and `%/day` budget.
-- Hover includes a separate Mon–Fri `Workweek` line showing workdays left, workweek delta/target (`0%` expected weekend burn), and `%/wd` allowance.
-- The status-bar item is hover-only; use the command palette to refresh manually if needed.
-- Reset credits stay separate as `↺N`.
+## Codex Week strip
 
-Example status bar:
+The hover shows seven local calendar days starting today. A diamond (◆) marks the weekly refill. A circle (○) marks credit expiries. A number inside a circle tells you how many credits expire that day. When both happen on the same day, their markers stack. The list under the strip gives the exact times in order, including deadlines beyond the strip marked **Later**.
+
+For example, at **27% left** with **1d 3h** until refill, the daily budget is **23.5%/day**. If a credit expires at **4:00 PM** and the weekly refill arrives at **5:59 PM**, the hover calls out that **1h 59m** gap. The footer shows the 7-day target and how many percentage points you are above or below it.
+
+The compact status bar shows the remaining quota, time left, pace delta when outside the configured tolerance, and available reset credits (`↺N`).
 
 ```text
-🟢 Codex  96% (6d) ↺1
-🟡 Codex  27% (2d) 🔥−9 ↺1
-🟢 Codex  84% (1d) 🧊+63 ↺1
+🟡 Codex  27% (1d) 🧊+11 ↺4
 ```
 
-Example tooltip:
-
-```text
-Codex — 38% left (resets Fri 6:20 PM)
-7-day (1d 21h left): 🧊 +11% vs 27% target · 19.9%/day
-Mon–Fri (1.9 wd left): on track (0%) vs 38% target · 19.9%/wd
-↺ 2 resets available · nearest expires Nov 30 (19d)
-```
-
-Status-bar pace remains the straight-line 7-day calculation (`on-pace remaining = time left / window * 100`), while the tooltip adds a Mon–Fri workweek breakdown (`workdays left / workdays in window * 100`):
-
-```text
-on-pace remaining = time left / window * 100
-pace delta = actual remaining - on-pace remaining
-```
-
-The default ±5 point tolerance still controls whether the status bar shows 🔥 / 🧊.
+Use **Usage Quota Bar: Refresh Now** in the Command Palette for a fresh reading. [Quota calculations and preview history](docs/codex-weekly.md)
 
 ## Install
 

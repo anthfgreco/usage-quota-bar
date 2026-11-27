@@ -1,74 +1,29 @@
-# Codex Weekly-Only Quota Redesign
+# Codex weekly quota
 
-## Overview
+For accounts reporting a single weekly window, the status bar always shows the remaining quota and time until refill. Accounts reporting both a five-hour and a seven-day window use the two-window display.
 
-In July 2026, OpenAI removed Codex's 5-hour session limit in favor of a single 7-day weekly quota. The `/backend-api/wham/usage` endpoint was updated accordingly:
-- `rate_limit.primary_window`: 7-day weekly quota (`limit_window_seconds: 604800`).
-- `rate_limit.secondary_window`: `null` (or absent).
-- `rate_limit_reset_credits`: Available reset credit count.
-- `additional_rate_limits[]`: Optional secondary models (e.g. `GPT-5.3-Codex-Spark`).
+## Reading Week strip
 
-The extension adapts by replacing the two-window reveal behavior with an always-on status bar segment, while retaining legacy two-window fallback for unmigrated accounts.
+The hover opens with the remaining balance, time until refill, daily budget and available credit count. Seven columns span today and the next six local dates. The blue diamond (◆) marks the weekly refill. Amber rings (○) mark expiring reset credits. A numbered ring gives the total expiring on that date. When the refill and an expiry fall on the same day, the ring sits below the diamond.
 
----
+The list underneath gives each deadline in local date and time order. Credits expiring together share one row. Different times on the same date get separate rows. **Later** identifies events beyond the seven visible dates. If the first credit deadline precedes the refill or falls on refill day, the hover spells out the gap. A balance with missing expiry dates still appears in the header.
 
-## Status Bar Segment
+## Budget and pace
 
 ```text
-🟢 Codex  78% (5d) 🔥4
+daily budget = remaining percentage / (seconds until refill / 86400)
+7-day target = 100 × seconds until refill / window length in seconds
+pace delta = remaining percentage − target
 ```
 
-1. **Indicator Dot**: Color-coded by remaining quota (🟢 >30%, 🟡 ≤30%, 🔴 ≤10%, ⚪ error).
-2. **Quota Remaining**: Rounded percentage (`100 − used_percent`).
-3. **Reset Time**: Formatted duration until weekly reset (`5d`, or `19h`/`42m` when <1 day).
-4. **Pace Glyph**:
-   - `🔥`: Burning faster than even pace (`δ < −tol`).
-   - `🧊`: Burning slower than even pace / surplus (`δ > +tol`).
-   - Omitted when on pace.
-5. **Reset Credits**: Appended when >0 (`🔥4` after a pace glyph, or `↺4` when on pace).
+At 27% left with 27 hours and 36 minutes until refill, the budget rounds to **23.5%/day**. The target is **16% left**, giving a surplus of **11 points**. The default tolerance of ±5 points controls the pace verdict and the status-bar glyph. The tolerance is configurable through `usageQuotaBar.paceTolerance`. The budget covers the current weekly balance. Available credits are counted separately.
 
-*Note: The `🗓` icon is omitted for Codex because a single window requires no distinction icon (Claude retains `⏱`/`🗓`).*
+## Data and refresh
 
----
+`/backend-api/wham/usage` supplies the quota, refill and credit balance. For a positive balance, the extension reads the available credits from `/backend-api/wham/rate-limit-reset-credits`. It caches their known deadlines per account and balance for up to one hour or until the first deadline. If that request fails, the hover still shows the balance, budget and refill.
 
-## Pace Model
+Weekly hover content is calculated from the quota observation. Repeated readings assign a new native tooltip only when its displayed content changes. Switching between light and dark themes redraws the strip using the same reading.
 
-```text
-on_pace_remaining = (time_left_seconds / window_seconds) × 100
-δ = actual_remaining − on_pace_remaining
-```
+## Design history
 
-- **Status Bar (7-day)**: Uses straight-line 7-day pacing so the percentage, `(Xd)` countdown, and `🔥`/`🧊` delta all share the same 7-day clock.
-- **Tooltip Workweek Line (Mon–Fri)**: Adds a separate Mon–Fri lens (`5 workdays = 100%`, `0%` expected burn on Sat/Sun) showing remaining workdays, workweek delta/target, and `%/wd` allowance.
-- **Tolerance**: Configured via `usageQuotaBar.paceTolerance` (default: `5` points).
-- **Verdicts**:
-  - `δ < −tol`: Hot (`🔥`)
-  - `|δ| ≤ tol`: On track (no glyph)
-  - `δ > +tol`: Cool (`🧊`)
-
----
-
-## Tooltip & Stability
-
-### Hover Tooltip Layout
-
-```text
-Codex — 38% left (resets Fri 6:20 PM)
-7-day (1d 21h left): 🧊 +11% vs 27% target · 19.9%/day
-Mon–Fri (1.9 wd left): on track (0%) vs 38% target · 19.9%/wd
-↺ 2 resets available · nearest expires Nov 30 (19d)
-```
-
-### Hover-Stability Contract
-
-To prevent tooltip flicker (vscode#128887):
-- Minute-rounded absolute reset timestamps (no live per-second countdowns).
-- Gated rewrites via `nextTooltipWeekly`: Tooltip is re-rendered only on material changes (reset time shifted ≥2 min, quota drift ≥5%, pace verdict flipped, reset credit count/expiry changed, or error state transitioned).
-
----
-
-## Architecture & Implementation
-
-- **`lib.js`**: Pure functional helpers for parsing (`parseCodexUsage`, `parseCreditsDetail`), pace calculations (`paceDelta`, `paceState`, `fmtSigned`), segment formatting (`codexSegment`), and tooltip caching (`nextTooltipWeekly`).
-- **`extension.js`**: API data fetching (`fetchCodex`), shape detection, and status bar rendering (`renderCodex`).
-- **Tests**: Direct Node test runners (`test/lib.test.js`, `test/codex.test.js`, `test/refresh.test.js`).
+The early timeline exploration and the three native hover alternatives are archived separately. [Original timeline preview](previews/quota-reset-timeline.html) · [Week strip, Refill day and Deadline list](previews/native-quota-hovers.html)

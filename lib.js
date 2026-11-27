@@ -206,7 +206,7 @@ function nextTooltip(prev, name, d, nowMs, driftPct = 5) {
 
 const WEEK = 7 * 24 * 3600;
 
-function parseCodexUsage(j, httpStatus) {
+function parseCodexUsage(j, httpStatus, nowMs = Date.now()) {
   const rl = j.rate_limit || j;
   const p = rl.primary_window || rl.primaryWindow || j.primary_window || null;
   const s = rl.secondary_window || rl.secondaryWindow || j.secondary_window || null;
@@ -221,79 +221,32 @@ function parseCodexUsage(j, httpStatus) {
   }
   if (!p || p.used_percent == null) return { error: `no quota windows (HTTP ${httpStatus})` };
   const rc = j.rate_limit_reset_credits;
+  const resetAt = Number.isFinite(p.reset_at) && p.reset_at > 0 ? p.reset_at * 1000 : null;
+  const reset = resetAt == null ? p.reset_after_seconds : Math.max(0, (resetAt - nowMs) / 1000);
   return {
-    weekly: { rem: rem(p.used_percent), reset: p.reset_after_seconds, win: p.limit_window_seconds || WEEK },
+    weekly: { rem: rem(p.used_percent), reset, resetAt, win: p.limit_window_seconds || WEEK },
     resets: rc && typeof rc.available_count === "number" ? rc.available_count : null,
   };
 }
 
-// Reset-credit detail endpoint: nearest expiry among AVAILABLE credits.
-// expires_at may be null (never expires) — such credits count but never win
-// "nearest". Returns { count, nearestExpiry } where nearestExpiry is ms epoch
-// or null (none expire / no details / no credits).
+// Undated credits contribute to the balance. Only dated, available credits have a marker.
 function parseCreditsDetail(j) {
-  const list = Array.isArray(j && j.credits) ? j.credits : [];
-  const avail = list.filter((c) => c && c.status === "available");
-  const count = typeof (j && j.available_count) === "number" ? j.available_count : avail.length;
-  let nearest = null;
-  for (const c of avail) {
-    if (c.expires_at == null) continue;
-    const t = Date.parse(c.expires_at);
-    if (!isNaN(t) && (nearest == null || t < nearest)) nearest = t;
+  const list = Array.isArray(j?.credits) ? j.credits : [];
+  const available = list.filter(credit => credit?.status === "available");
+  const count = typeof j?.available_count === "number" ? j.available_count : available.length;
+  const byTime = new Map();
+  for (const credit of available) {
+    if (typeof credit.expires_at !== "string") continue;
+    const at = Date.parse(credit.expires_at);
+    if (Number.isFinite(at)) byTime.set(at, (byTime.get(at) || 0) + 1);
   }
-  return { count, nearestExpiry: nearest };
-}
-
-// "Jul 18" — absolute, no countdown churn (stability contract).
-function fmtDateShort(epochMs) {
-  return new Date(epochMs).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const expiries = Array.from(byTime, ([at, count]) => ({ at, count })).sort((a, b) => a.at - b.at);
+  return { count, nearestExpiry: expiries[0]?.at ?? null, expiries };
 }
 
 // Whole days until expiry, ceiling. This churns at most once a day.
 function daysUntil(epochMs, nowMs) {
   return Math.ceil((epochMs - nowMs) / 86400000);
-}
-
-// Seconds falling on Monday..Friday (local time, getDay() 1..5) in [startMs, endMs].
-function workdaySecondsBetween(startMs, endMs) {
-  if (startMs == null || endMs == null || endMs <= startMs) return 0;
-  let totalSec = 0;
-  let cur = startMs;
-  while (cur < endMs) {
-    const d = new Date(cur);
-    const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
-    const segEnd = Math.min(endMs, nextMidnight);
-    const dow = d.getDay();
-    if (dow >= 1 && dow <= 5) {
-      totalSec += (segEnd - cur) / 1000;
-    }
-    cur = segEnd > cur ? segEnd : cur + 86400000;
-  }
-  return totalSec;
-}
-
-function workdaySecondsLeft(resetSec, nowMs = Date.now()) {
-  if (resetSec == null || resetSec <= 0) return 0;
-  return workdaySecondsBetween(nowMs, nowMs + resetSec * 1000);
-}
-
-function fmtWorkdays(wdSec) {
-  if (wdSec == null || wdSec < 0) return "?";
-  if (wdSec === 0) return "0 wd";
-  const wd = Math.max(0.1, wdSec / 86400);
-  return `${wd.toFixed(1).replace(/\.0$/, "")} wd`;
-}
-
-// "on-pace" remaining % across Mon–Fri workdays in the weekly window (0% expected burn on Sat/Sun).
-function workweekPaceLine(timeLeftSec, windowSec, nowMs = Date.now()) {
-  if (!windowSec || windowSec <= 0 || timeLeftSec == null) return null;
-  const clampedLeft = Math.max(0, timeLeftSec);
-  const endMs = nowMs + clampedLeft * 1000;
-  const winStartMs = endMs - windowSec * 1000;
-  const totalWdSec = workdaySecondsBetween(winStartMs, endMs);
-  if (totalWdSec <= 0) return paceLine(timeLeftSec, windowSec);
-  const remWdSec = workdaySecondsBetween(nowMs, endMs);
-  return Math.max(0, Math.min(100, (remWdSec / totalWdSec) * 100));
 }
 
 // δ = remaining − on-pace remaining (7-day linear). Negative -> burning faster than even pace.
@@ -317,18 +270,6 @@ function fmtSigned(d) {
   return r > 0 ? `+${r}` : r < 0 ? `−${Math.abs(r)}` : "±0"; // U+2212, house style
 }
 
-function fmtSignedPercent(d) {
-  const r = Math.round(d);
-  return r > 0 ? `+${r}%` : r < 0 ? `-${Math.abs(r)}%` : "0%";
-}
-
-function fmtPaceVerdict(delta, tol) {
-  const sd = fmtSignedPercent(delta);
-  if (delta < -tol) return `🔥 ${sd}`;
-  if (delta > tol) return `🧊 ${sd}`;
-  return `on track (${sd})`;
-}
-
 // Bar segment after "{dot} Codex ": no 🗓 (a single limit needs no icon anchor).
 // Off-pace states include their delta directly (🔥−8 / 🧊+9). Reset credits stay
 // separate as ↺N so the two numbers cannot be confused.
@@ -345,49 +286,120 @@ function codexSegment(rem, reset, win, tol, credits) {
   return [base, glyph, cr].filter(Boolean).join(" ");
 }
 
-// Weekly tooltip uses minute-rounded reset clocks and parallel 7-day / Mon–Fri rows.
-function tooltipForCodexWeekly(name, d, nowMs, tol) {
+// Local calendar columns stay aligned across month and daylight-saving transitions.
+function localDayNumber(at) {
+  const d = new Date(at);
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+}
+
+function weekStrip(events, nowMs, light) {
+  const colors = light
+    ? { ink: "#30343a", dim: "#585d62", axis: "#a0a6ad", refill: "#24638f", credit: "#875817", surface: "#ffffff" }
+    : { ink: "#e6e7e9", dim: "#bfbdc1", axis: "#71757b", refill: "#91c6ef", credit: "#f2bc73", surface: "#252526" };
+  const x = day => 18 + day * 43.5;
+  const line = (x1, y1, x2, y2, color, width = 1) =>
+    `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}"/>`;
+  const label = (x, y, value, color, weight = 400, size = 12) =>
+    `<text x="${x}" y="${y}" fill="${color}" font-size="${size}" font-weight="${weight}">${value}</text>`;
+
+  const refill = events.find(event => event.kind === "refill");
+  const dailyCredits = Array(7).fill(0);
+  for (const event of events) {
+    if (event.kind === "credit" && event.day >= 0 && event.day < 7) dailyCredits[event.day] += event.count ?? 1;
+  }
+  const today = new Date(nowMs);
+  const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+  const rail = 41;
+  const art = [line(x(0), rail, x(6), rail, colors.axis)];
+  if (refill) art.push(line(x(0), rail, x(Math.min(refill.day, 6)), rail, colors.refill, 2));
+  for (let day = 0; day < 7; day++) {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + day);
+    const cx = x(day);
+    art.push(label(cx, 12, day === 0 ? "Today" : weekday.format(date), day === 0 ? colors.ink : colors.dim, day === 0 ? 600 : 400));
+    art.push(label(cx, 28, date.getDate(), colors.ink, 600));
+    art.push(line(cx, rail - 3, cx, rail + 3, day === 0 ? colors.refill : colors.axis));
+    const isRefill = day === refill?.day;
+    if (isRefill) art.push(`<path fill="${colors.refill}" d="M ${cx} ${rail - 6} l 6 6 -6 6 -6 -6 z"/>`);
+    const n = dailyCredits[day];
+    if (!n) continue;
+    const cy = isRefill ? rail + 16 : rail;
+    if (isRefill) art.push(line(cx, rail + 5, cx, cy, colors.axis));
+    const radius = n > 9 ? 9.5 : 6.7;
+    art.push(`<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${colors.surface}" stroke="${colors.credit}" stroke-width="1.6"/>`);
+    if (n > 1) art.push(label(cx, cy + 3.5, n > 99 ? "99+" : n, colors.ink, 600, 10.5));
+  }
+  const height = refill && dailyCredits[refill.day] ? 68 : 52;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="298" height="${height}" font-family="Segoe UI, sans-serif" text-anchor="middle">${art.join("")}</svg>`;
+  return `![Seven days from today. Diamond for the weekly refill, circles for credit expiries.](data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")})`;
+}
+
+function creditLabel(count) {
+  if (count == null) return "First credit expires";
+  return count === 1 ? "1 credit expires" : `${count} credits expire`;
+}
+
+function tooltipForCodexWeekly(name, d, nowMs, tol = 5, light = false) {
   const w = d.weekly;
-  const remText = w.rem == null ? "—" : `${w.rem}% left`;
-  const lines = [`${name} — ${remText} (resets ${clockLong(w.reset, nowMs)})`];
-  const timeLeft = w.reset == null ? "unknown" : `${fmtPrecise(w.reset)} left`;
-  const line7 = paceLine(w.reset, w.win);
-  if (w.rem != null && line7 != null) {
-    const verdict7 = fmtPaceVerdict(w.rem - line7, tol);
-    const target7 = Math.round(line7);
-    const budget7 = w.reset != null && w.reset > 0
-      ? ` · ${(w.rem / (w.reset / 86400)).toFixed(1)}%/day`
-      : "";
-    lines.push(`7-day (${timeLeft}): ${verdict7} vs ${target7}% target${budget7}`);
+  const refillsIn = w.reset == null ? "refill time unknown" : w.reset <= 0 ? "refills soon" : `refills in **${fmtPrecise(w.reset)}**`;
+  const header = `**${name} · ${w.rem == null ? "—" : w.rem + "%"} left** · ${refillsIn}`;
+  const details = [];
+  if (w.rem != null && w.reset > 0) details.push(`Budget **${(w.rem / (w.reset / 86400)).toFixed(1)}%/day**`);
+  if (d.resets != null) details.push(`${d.resets} reset credit${d.resets === 1 ? "" : "s"}`);
+  const sections = [[header, details.join(" · ")].filter(Boolean).join("  \n")];
+
+  const today = localDayNumber(nowMs);
+  const events = [];
+  let refill;
+  if (w.reset > 0) {
+    const at = w.resetAt ?? nowMs + w.reset * 1000;
+    refill = { kind: "refill", at, day: localDayNumber(at) - today };
+    events.push(refill);
   }
-  if (w.rem != null && w.reset != null && w.reset > 0) {
-    const wdSec = workdaySecondsLeft(w.reset, nowMs);
-    const wdLine = workweekPaceLine(w.reset, w.win, nowMs);
-    if (wdLine != null) {
-      const verdictWd = fmtPaceVerdict(w.rem - wdLine, tol);
-      const targetWd = Math.round(wdLine);
-      const wdAllowance = wdSec > 0
-        ? `${(w.rem / (wdSec / 86400)).toFixed(1)}%/wd`
-        : "weekend bonus";
-      lines.push(`Mon–Fri (${fmtWorkdays(wdSec)} left): ${verdictWd} vs ${targetWd}% target · ${wdAllowance}`);
+  if (d.resets > 0) {
+    // A nearest-only snapshot gives a deadline without saying how many expire then.
+    const deadlines = d.creditExpiries ?? (d.resetsExpiry == null ? [] : [{ at: d.resetsExpiry }]);
+    for (const { at, count } of deadlines) {
+      if (at > nowMs) events.push({ kind: "credit", at, count, day: localDayNumber(at) - today });
     }
   }
-  if (d.resets != null) {
-    const noun = d.resets === 1 ? "reset" : "resets";
-    let line = `↺ ${d.resets} ${noun} available`;
-    if (d.resetsExpiry != null && d.resets > 0) {
-      const dd = daysUntil(d.resetsExpiry, nowMs);
-      if (dd > 0) line += ` · nearest expires ${fmtDateShort(d.resetsExpiry)} (${dd}d)`;
+  events.sort((a, b) => a.at - b.at);
+  const first = events.find(event => event.kind === "credit");
+  if (events.length) {
+    let strip = weekStrip(events, nowMs, light);
+    if (first && refill && (first.at < refill.at || first.day === refill.day)) {
+      const seconds = Math.abs(refill.at - first.at) / 1000;
+      const gap = seconds < 60 ? "less than 1m" : fmtPrecise(seconds);
+      const relation = seconds === 0 ? "at" : `${gap} ${first.at < refill.at ? "before" : "after"}`;
+      strip += `  \n${creditLabel(first.count)} **${relation}** the refill.`;
     }
-    lines.push(line);
+    sections.push(strip);
+    const date = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    const rows = events.map(event => {
+      const when = `${event.day >= 7 ? "Later · " : ""}${date.format(event.at)} · ${time.format(event.at)}`;
+      if (event.kind === "refill") return `◆ **${when}** Weekly refill`;
+      let text = `○ **${when}** ${creditLabel(event.count)}`;
+      if (event === first) {
+        const left = (event.at - nowMs) / 1000;
+        text += left < 2 * 86400 ? ` (${fmtPrecise(left)} left)` : ` (within ${daysUntil(event.at, nowMs)}d)`;
+      }
+      return text;
+    });
+    sections.push(rows.join("  \n"));
   }
-  return lines.join("\n");
+  const target = paceLine(w.reset, w.win);
+  if (w.rem != null && target != null) {
+    const delta = w.rem - target;
+    const verdict = delta > tol ? "surplus" : delta < -tol ? "deficit" : "on pace";
+    sections.push(`7-day target **${Math.round(target)}% left** · ${verdict} **${Math.round(delta) === 0 ? "0" : fmtSigned(delta)} pts**`);
+  }
+  return sections.join("\n\n");
 }
 
 // Keep weekly details in sync with the bar, including pace, budget and countdowns.
 // Only skip identical content: a drift threshold leaves newly opened hovers stale.
-function nextTooltipWeekly(prev, name, d, nowMs, tol) {
-  const tooltip = d.error ? `${name}: ${d.error}` : tooltipForCodexWeekly(name, d, nowMs, tol);
+function nextTooltipWeekly(prev, name, d, nowMs, tol, light) {
+  const tooltip = d.error ? `${name}: ${d.error}` : tooltipForCodexWeekly(name, d, nowMs, tol, light);
   if (prev && prev.tooltip === tooltip) return null;
   return { tooltip, snap: { tooltip } };
 }
@@ -395,8 +407,7 @@ function nextTooltipWeekly(prev, name, d, nowMs, tol) {
 module.exports = {
   fmtShort, fmtLong, fmtPrecise, parseUtil, parseResetHeader, accountFromJwt,
   dotFor, paceLine, reveal5h, reveal7d, tooltipFor, nextTooltip,
-  parseCodexUsage, parseCreditsDetail, fmtDateShort, daysUntil,
-  workdaySecondsBetween, workdaySecondsLeft, fmtWorkdays, workweekPaceLine,
+  parseCodexUsage, parseCreditsDetail, daysUntil,
   paceDelta, paceState, fmtSigned, codexSegment,
   tooltipForCodexWeekly, nextTooltipWeekly,
 };

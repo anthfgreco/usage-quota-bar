@@ -1,19 +1,22 @@
 // Codex weekly-only end-to-end: mocked https serves the sanitized 2026-07-14
 // payload; fetchCodex must parse the new shape and renderCodex must produce the
 // always-on segment. Also guards the legacy two-window fallback.
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const HOME = path.join(os.tmpdir(), "uqb_fakehome_codex");
-process.env.HOME = HOME;
-process.env.USERPROFILE = HOME;
-fs.rmSync(HOME, { recursive: true, force: true });
-fs.mkdirSync(path.join(HOME, ".codex"), { recursive: true });
-fs.writeFileSync(path.join(HOME, ".codex", "auth.json"),
-  JSON.stringify({ tokens: { access_token: "CODEX_TOKEN", account_id: "acct_test" } }));
+const fixtureHome = fs.mkdtempSync(path.join(os.tmpdir(), "uqb-codex-"));
+process.env.HOME = fixtureHome;
+process.env.USERPROFILE = fixtureHome;
+fs.mkdirSync(path.join(fixtureHome, ".codex"));
+function useAccount(account) {
+  fs.writeFileSync(path.join(fixtureHome, ".codex", "auth.json"),
+    JSON.stringify({ tokens: { access_token: "CODEX_TOKEN", account_id: account } }));
+}
+useAccount("acct_test");
 
-const WEEKLY_BODY = JSON.stringify({
+const usage = {
   plan_type: "pro",
   rate_limit: {
     allowed: true, limit_reached: false,
@@ -25,8 +28,8 @@ const WEEKLY_BODY = JSON.stringify({
     rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 604800, reset_after_seconds: 604800 }, secondary_window: null },
   }],
   rate_limit_reset_credits: { available_count: 4 },
-});
-const CREDITS_BODY = JSON.stringify({
+};
+const credits = {
   credits: [
     { id: "RateLimitResetCredit_aaa", reset_type: "codex_rate_limits",
       status: "available", granted_at: "2026-06-18T00:33:46.788614Z",
@@ -39,28 +42,33 @@ const CREDITS_BODY = JSON.stringify({
   ],
   available_count: 2,
   total_earned_count: 0,
-});
+};
 
 const Module = require("module");
 const vscodeStub = {
   workspace: { getConfiguration: () => ({ get: (_k, d) => d }) },
-  window: { createStatusBarItem: () => ({ show() {}, hide() {} }) },
+  window: { activeColorTheme: { kind: 2 } },
+  ColorThemeKind: { Light: 1, HighContrastLight: 4 },
+  MarkdownString: class { constructor(value) { this.value = value; } },
   StatusBarAlignment: { Right: 2 },
   ThemeColor: class { constructor(id) { this.id = id; } },
   commands: { registerCommand: () => ({}) },
 };
 const seen = { auth: null, account: null, usageRequests: 0, creditsRequests: 0 };
+let detailStatus = 200;
 const httpsStub = {
   request(opts, cb) {
     seen.auth = opts.headers.authorization;
     seen.account = opts.headers["chatgpt-account-id"];
-    let body = WEEKLY_BODY;
+    let body = JSON.stringify(usage);
+    let status = 200;
     if (opts.path === "/backend-api/wham/usage") seen.usageRequests++;
     else if (opts.path === "/backend-api/wham/rate-limit-reset-credits") {
       seen.creditsRequests++;
-      body = CREDITS_BODY;
+      body = JSON.stringify(credits);
+      status = detailStatus;
     } else body = JSON.stringify({ error: "unexpected path" });
-    const res = { statusCode: 200, headers: {},
+    const res = { statusCode: status, headers: {},
       on(ev, fn) { if (ev === "data") fn(body); if (ev === "end") fn(); return this; } };
     return { on() { return this; }, setTimeout() { return this; }, write() {}, end() { cb(res); } };
   },
@@ -75,51 +83,56 @@ Module._load = function (req, ...a) {
 const ext = require(path.join(__dirname, "..", "extension.js"));
 const I = ext._internal;
 
+Module._load = origLoad;
+
 (async () => {
-  const d = await I.fetchCodex();
-  d.resetsExpiry = await I.fetchCodexCreditsExpiry(d.resets);
-  const again = await I.fetchCodexCreditsExpiry(d.resets);
+  let now = new Date(2026, 6, 13, 12).getTime();
+  Date.now = () => now;
+  const [d, again] = await Promise.all([I.fetchCodex(), I.fetchCodex()]);
+  const opt = { tol: 5, fiveFloor: 50 };
   const item = {};
-  const T0 = new Date(2026, 6, 13, 12, 0, 0).getTime();
-  I.renderCodex(item, "Codex", d, { tol: 5, fiveFloor: 50 }, T0);
+  I.renderCodex(item, "Codex", d, opt);
+  assert.equal(seen.auth, "Bearer CODEX_TOKEN");
+  assert.equal(seen.account, "acct_test");
+  assert.equal(seen.usageRequests, 2);
+  assert.equal(seen.creditsRequests, 1, "overlapping requests share credit details");
+  assert.equal(d.creditExpiries, again.creditExpiries);
+  assert.equal(d.creditExpiries.length, 2, "show only reported deadlines with a partial schedule");
+  assert.equal(d.creditExpiries[0].at, Date.parse(credits.credits[0].expires_at));
+  assert.equal(item.text, "🟢 Codex  78% (5d) 🔥−6 ↺4");
+  assert.equal(item.color.id, "charts.green");
+  assert.ok(item.tooltip.value.includes("4 reset credits"));
+  assert.ok(item.tooltip.value.includes("13.3%/day"));
+  assert.ok(item.tooltip.value.includes("deficit **−6 pts**"));
 
-  const checks = [
-    ["fetch sent bearer token", seen.auth === "Bearer CODEX_TOKEN"],
-    ["fetch sent account header", seen.account === "acct_test"],
-    ["usage endpoint hit once", seen.usageRequests === 1],
-    ["credits endpoint hit once", seen.creditsRequests === 1],
-    ["same-count credits lookup cached", again === d.resetsExpiry && seen.creditsRequests === 1],
-    ["weekly shape parsed", !d.error && d.weekly && d.weekly.rem === 78],
-    ["resets parsed", d.resets === 4],
-    ["credits expiry fetched", d.resetsExpiry === Date.parse("2026-07-18T00:33:46.788614Z")],
-    ["bar text (hot with signed delta, separated credits)", item.text === "🟢 Codex  78% (5d) 🔥−6 ↺4"],
-    ["item color green", item.color && item.color.id === "charts.green"],
-    ["tooltip committed", typeof item.tooltip === "string" && item.tooltip.startsWith("Codex — 78% left")],
-    ["tooltip 7-day line", item.tooltip.includes("7-day (5d 21h left): 🔥 -6% vs 84% target · 13.3%/day")],
-    ["tooltip workweek line", item.tooltip.includes("Mon–Fri (4.5 wd left): 🔥 -12% vs 90% target · 17.3%/wd")],
-    ["tooltip resets line", item.tooltip.includes("↺ 4 resets available")],
-    ["tooltip nearest expiry", item.tooltip.includes("nearest expires")],
-    ["no spark line in tooltip", !item.tooltip.includes("⚡")],
-  ];
+  useAccount("acct_other");
+  detailStatus = 503;
+  assert.deepEqual((await I.fetchCodex()).creditExpiries, [], "account switch cannot reuse deadlines");
+  assert.equal(seen.creditsRequests, 2);
+  usage.rate_limit_reset_credits.available_count = 3;
+  detailStatus = 200;
+  credits.credits[0].expires_at = new Date(now + 45000).toISOString();
+  assert.equal((await I.fetchCodex()).creditExpiries.length, 2, "changed balance refreshes detail");
+  now += 45001;
+  assert.equal((await I.fetchCodex()).creditExpiries.length, 1, "deadline invalidates the hourly cache");
+  assert.equal(seen.creditsRequests, 4);
+  usage.rate_limit_reset_credits.available_count = 0;
+  assert.equal((await I.fetchCodex()).resets, 0);
+  assert.equal(seen.creditsRequests, 4, "empty balance skips detail lookup");
+  usage.rate_limit_reset_credits.available_count = 3;
+  await I.fetchCodex();
+  assert.equal(seen.creditsRequests, 5, "reacquired credits fetch a new schedule");
 
-  // legacy two-window shape still renders through the old reveal-gated path
   const legacy = {
     five: { rem: 60, reset: 9000, win: 18000 },
     seven: { rem: 90, reset: 500000, win: 604800 },
   };
-  const li = {};
-  I.renderCodex(li, "CodexLegacy", legacy, { tol: 5, fiveFloor: 50 }, T0);
-  checks.push(["legacy fallback renders", typeof li.text === "string" && li.text.includes("CodexLegacy")]);
-
-  // error path
-  const ei = {};
-  I.renderCodex(ei, "Codex2", { error: "no Codex credentials found" }, { tol: 5, fiveFloor: 50 }, T0);
-  checks.push(["error renders white dash", ei.text === "⚪ Codex2 —"]);
-  checks.push(["error tooltip", ei.tooltip === "Codex2: no Codex credentials found"]);
-
-  let ok = true;
-  for (const [name, pass] of checks) { console.log((pass ? "PASS" : "FAIL") + " — " + name); if (!pass) ok = false; }
-  console.log(ok ? "\nALL GREEN ✅" : "\nFAILURES ❌");
-  fs.rmSync(HOME, { recursive: true, force: true });
-  process.exit(ok ? 0 : 1);
-})().catch((e) => { console.error("HARNESS ERROR", e); process.exit(1); });
+  I.renderCodex(item, "Codex", legacy, opt, now);
+  assert.equal(typeof item.tooltip, "string", "legacy accounts keep the two-window hover");
+  assert.ok(item.text.includes("Codex"));
+  I.renderCodex(item, "Codex", { error: "no Codex credentials found" }, opt, now);
+  assert.equal(item.text, "⚪ Codex —");
+  assert.equal(item.tooltip, "Codex: no Codex credentials found");
+  console.log("Codex fetch, credit schedule and native tooltip checks passed");
+})().catch(e => { console.error(e); process.exitCode = 1; })
+  .finally(() => fs.rmSync(fixtureHome, { recursive: true, force: true }));

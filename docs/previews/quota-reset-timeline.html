@@ -1,0 +1,345 @@
+<div id="quota-reset-timeline">
+  <style>
+    #quota-reset-timeline {
+      --stage-height: 282px;
+    }
+    #quota-reset-timeline .qr-stage {
+      --surface: light-dark(#fafafa, #252526);
+      --strip: light-dark(#f0f0f0, #202020);
+      --edge: light-dark(#c8c8c8, #4a4a4a);
+      --rule: light-dark(#dedede, #3c3c3c);
+      --ink: light-dark(#292929, #e3e3e3);
+      --subtle: light-dark(#55585c, #b9babd);
+      --axis: light-dark(#aaadb1, #696c70);
+      --refill: light-dark(#156298, #85b9e2);
+      --expiry: light-dark(#94520b, #e8b16e);
+      --status-ink: light-dark(#765400, #e7c150);
+      box-sizing: border-box;
+      min-height: var(--stage-height);
+      padding: 16px 8px;
+      display: grid;
+      align-items: center;
+      justify-items: center;
+      font: 13px/1.4 "Segoe UI", system-ui, sans-serif;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+    #quota-reset-timeline .qr-demo {
+      width: min(100%, 372px);
+      min-width: 0;
+    }
+    #quota-reset-timeline .qr-sample {
+      color: var(--subtle);
+      margin: 0 0 5px;
+      font-size: 12px;
+      text-align: end;
+    }
+    #quota-reset-timeline .qr-hover {
+      position: relative;
+      box-sizing: border-box;
+      background: var(--surface);
+      border: 1px solid var(--edge);
+      border-radius: 4px;
+      padding: 11px 13px 10px;
+      box-shadow: 0 3px 8px light-dark(#0001, #0004);
+    }
+    #quota-reset-timeline .qr-hover::after {
+      content: "";
+      position: absolute;
+      right: 62px;
+      bottom: -5px;
+      width: 8px;
+      height: 8px;
+      background: var(--surface);
+      border-right: 1px solid var(--edge);
+      border-bottom: 1px solid var(--edge);
+      transform: rotate(45deg);
+    }
+    #quota-reset-timeline .qr-header,
+    #quota-reset-timeline .qr-status {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      column-gap: 8px;
+    }
+    #quota-reset-timeline .qr-header {
+      justify-content: space-between;
+    }
+    #quota-reset-timeline .qr-heading {
+      color: var(--ink);
+      font-size: 15px;
+      font-weight: 600;
+    }
+    #quota-reset-timeline .qr-count {
+      color: var(--subtle);
+      white-space: nowrap;
+    }
+    #quota-reset-timeline .qr-plot {
+      margin: 12px 12px 7px;
+      height: 64px;
+      position: relative;
+    }
+    #quota-reset-timeline .qr-rail,
+    #quota-reset-timeline .qr-until {
+      position: absolute;
+      left: 0;
+      top: 42px;
+      height: 1px;
+      right: 0;
+      background: var(--axis);
+    }
+    #quota-reset-timeline .qr-until {
+      height: 2px;
+      background: var(--refill);
+      right: auto;
+    }
+    #quota-reset-timeline .qr-tick,
+    #quota-reset-timeline .qr-point {
+      position: absolute;
+      transform: translateX(-50%);
+    }
+    #quota-reset-timeline .qr-tick {
+      top: 0;
+      display: grid;
+      justify-items: center;
+      white-space: nowrap;
+      font-size: 12px;
+      color: var(--subtle);
+      line-height: 16px;
+    }
+    #quota-reset-timeline .qr-tick::after {
+      content: "";
+      position: absolute;
+      top: 39px;
+      width: 1px;
+      height: 7px;
+      background: var(--axis);
+    }
+    #quota-reset-timeline .qr-today,
+    #quota-reset-timeline .qr-tick strong {
+      font-weight: 600;
+      color: var(--ink);
+    }
+    #quota-reset-timeline .qr-point {
+      top: 42px;
+      transform: translate(-50%, -50%);
+      display: grid;
+      place-items: center;
+      background: var(--surface);
+      line-height: 1;
+    }
+    #quota-reset-timeline .qr-now {
+      height: 10px;
+      width: 2px;
+      background: var(--refill);
+    }
+    #quota-reset-timeline .qr-dot-refill {
+      box-sizing: border-box;
+      width: 9px;
+      height: 9px;
+      background: var(--refill);
+      transform: translate(-50%, -50%) rotate(45deg);
+    }
+    #quota-reset-timeline .qr-dot-expiry {
+      box-sizing: border-box;
+      min-width: 13px;
+      height: 13px;
+      border: 1.5px solid var(--expiry);
+      border-radius: 50%;
+      color: var(--ink);
+      font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #quota-reset-timeline .qr-stacked {
+      top: 57px;
+    }
+    #quota-reset-timeline .qr-stacked::before {
+      content: "";
+      position: absolute;
+      width: 1px;
+      height: 3px;
+      top: -5px;
+      background: var(--axis);
+    }
+    #quota-reset-timeline .qr-events {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 4px;
+    }
+    #quota-reset-timeline .qr-event {
+      display: grid;
+      grid-template-columns: 12px minmax(0, 1fr) auto;
+      gap: 6px;
+      align-items: baseline;
+    }
+    #quota-reset-timeline .qr-key {
+      font-family: "Segoe UI Symbol", "Segoe UI", sans-serif;
+      font-weight: 600;
+      text-align: center;
+    }
+    #quota-reset-timeline .qr-refill { color: var(--refill); }
+    #quota-reset-timeline .qr-expiry { color: var(--expiry); }
+    #quota-reset-timeline .qr-when {
+      font-weight: 600;
+    }
+    #quota-reset-timeline .qr-what {
+      color: var(--subtle);
+      text-align: end;
+    }
+    #quota-reset-timeline .qr-note {
+      border-top: 1px solid var(--rule);
+      margin: 9px 0 0;
+      padding-top: 7px;
+    }
+    #quota-reset-timeline .qr-pace {
+      margin: 5px 0 0;
+      color: var(--subtle);
+      font-size: 12px;
+    }
+    #quota-reset-timeline .qr-status {
+      justify-content: flex-end;
+      background: var(--strip);
+      color: var(--status-ink);
+      margin-top: 6px;
+      padding: 3px 10px;
+      border-block: 1px solid var(--rule);
+      font-size: 12px;
+      line-height: 16px;
+    }
+    @media (max-width: 385px) {
+      #quota-reset-timeline { --stage-height: 313px; }
+      #quota-reset-timeline .qr-stage { padding-inline: 4px; }
+      #quota-reset-timeline .qr-hover { padding-inline: 10px; }
+      #quota-reset-timeline .qr-event { column-gap: 4px; }
+    }
+  </style>
+
+  <div class="viz-carousel viz-dotted-background" aria-label="Codex status bar timeline designs">
+    <section data-variant="Week ahead" aria-label="Seven-day timeline">
+      <div class="qr-stage"><div class="qr-demo" data-view="week" aria-label="Week ahead hover"></div></div>
+    </section>
+    <section data-variant="Through last expiry" aria-label="Timeline through the last dated credit">
+      <div class="qr-stage"><div class="qr-demo" data-view="all" aria-label="Full expiry timeline hover"></div></div>
+    </section>
+  </div>
+
+  <template id="quota-reset-frame">
+    <p class="qr-sample" hidden>Illustrative credit dates</p>
+    <div class="qr-hover">
+      <div class="qr-header">
+        <strong class="qr-heading">Codex · 28% left</strong>
+        <span class="qr-count">↺ 4 reset credits</span>
+      </div>
+      <div class="qr-plot" role="img"></div>
+      <ol class="qr-events" aria-label="Upcoming events in local time"></ol>
+      <p class="qr-note"></p>
+      <p class="qr-pace" hidden>Budget until refill · 24.1%/day · 67.9%/weekday</p>
+    </div>
+    <div class="qr-status" aria-hidden="true">
+      <span>● Codex&nbsp; 28% (1d)</span><span>🧊+11</span><span>↺4</span>
+    </div>
+  </template>
+
+  <script>
+    (() => {
+      const root = document.getElementById("quota-reset-timeline");
+      const frame = root.querySelector("#quota-reset-frame");
+      const refill = { day: 1, minute: 1079, type: "refill", label: "Weekly refill" };
+      const fromScreenshot = [
+        { day: 3, minute: null, type: "expiry", label: "First credit expires" }
+      ];
+      const illustrative = [
+        { day: 1, minute: 960, type: "expiry", count: 1, label: "1 credit expires" },
+        { day: 3, minute: 1080, type: "expiry", count: 2, label: "2 credits expire" },
+        { day: 10, minute: 720, type: "expiry", count: 1, label: "1 credit expires" }
+      ];
+      const calendar = new Intl.DateTimeFormat("en-US", {
+        weekday: "short", month: "short", day: "numeric", timeZone: "UTC"
+      });
+      const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
+      const month = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
+      const clock = new Intl.DateTimeFormat("en-US", {
+        hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC"
+      });
+      // These are local calendar labels from the example. UTC arithmetic preserves
+      // the same labels for viewers in any time zone.
+      function dateAt(day, minute = 0) {
+        return new Date(Date.UTC(2026, 10, 27 + day, 0, minute));
+      }
+      function when(event) {
+        const date = calendar.format(dateAt(event.day));
+        if (event.minute == null) return date;
+        const time = clock.format(dateAt(event.day, event.minute)).replace(" ", "\u00a0");
+        return date + " · " + time;
+      }
+      function add(parent, tag, name, value) {
+        const element = document.createElement(tag);
+        element.className = name;
+        if (value !== undefined) element.textContent = value;
+        parent.append(element);
+        return element;
+      }
+      function drawPlot(plot, lastDay, events) {
+        const within = events.filter(event => event.day <= lastDay);
+        const position = day => (100 * day / lastDay) + "%";
+        plot.replaceChildren();
+        plot.setAttribute("aria-label", "Timeline by calendar day. " + within.map(event => when(event) + ", " + event.label).join(". "));
+        add(plot, "span", "qr-rail");
+        add(plot, "span", "qr-until").style.width = position(refill.day);
+        const ticks = lastDay <= 6
+          ? Array.from({ length: lastDay + 1 }, (_, day) => day)
+          : [0, 3, 6, lastDay];
+        for (const day of ticks) {
+          const date = dateAt(day);
+          const tick = add(plot, "span", "qr-tick" + (day === 0 ? " qr-today" : ""));
+          tick.style.left = position(day);
+          add(tick, "span", "", day === 0 ? "Today" : weekday.format(date));
+          const dateLabel = lastDay > 6 ? month.format(date) + " " + date.getUTCDate() : date.getUTCDate();
+          add(tick, "strong", "", dateLabel);
+        }
+        add(plot, "span", "qr-point qr-now").style.left = position(0);
+        for (const event of within) {
+          const stacked = event.type === "expiry" && event.day === refill.day;
+          const label = event.count > 1 ? String(event.count) : "";
+          const point = add(plot, "span", "qr-point qr-dot-" + event.type + (stacked ? " qr-stacked" : ""), label);
+          point.style.left = position(event.day);
+        }
+      }
+      function drawEvents(list, events) {
+        list.replaceChildren();
+        for (const event of events) {
+          const row = add(list, "li", "qr-event");
+          const key = add(row, "span", "qr-key qr-" + event.type, event.type === "refill" ? "◆" : "○");
+          key.setAttribute("aria-hidden", "true");
+          add(row, "span", "qr-when", when(event));
+          add(row, "span", "qr-what", event.label);
+        }
+      }
+      for (const demo of root.querySelectorAll(".qr-demo")) {
+        const week = demo.dataset.view === "week";
+        const state = { dates: week ? "From screenshot" : "Four-credit example", pace: false };
+        demo.append(frame.content.cloneNode(true));
+        function render() {
+          const example = state.dates === "Four-credit example";
+          const credits = example ? illustrative : fromScreenshot;
+          const events = [refill, ...credits].sort((a, b) => a.day - b.day || a.minute - b.minute);
+          const lastDay = week ? 6 : Math.max(...events.map(event => event.day));
+          drawPlot(demo.querySelector(".qr-plot"), lastDay, events);
+          drawEvents(demo.querySelector(".qr-events"), events);
+          demo.querySelector(".qr-note").textContent = example
+            ? "1 credit expires 1h 59m before the weekly refill."
+            : "Use this 28% by Saturday’s refill. The first credit expires Monday.";
+          demo.querySelector(".qr-sample").hidden = !example;
+          demo.querySelector(".qr-pace").hidden = !state.pace;
+        }
+        render();
+        if (globalThis.Tweak) {
+          const tweak = new globalThis.Tweak({ container: demo, onChange: render });
+          tweak.addSelect(state, "dates", { label: "Credit dates", options: ["From screenshot", "Four-credit example"] });
+          tweak.addToggle(state, "pace", { label: "Show pace budgets" });
+        }
+      }
+    })();
+  </script>
+</div>
