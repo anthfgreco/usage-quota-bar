@@ -1,56 +1,54 @@
 {
   "name": "usage-quota-bar",
-  "displayName": "Usage Quota Bar (Claude + Codex)",
-  "description": "Claude Code (5h + 7d) and Codex (weekly) subscription quota in the VS Code status bar — quiet, pace-aware, % remaining, not dollars.",
-  "version": "1.4.0",
-  "publisher": "achromichat",
-  "license": "MIT",
-  "engines": {
-    "vscode": "^1.74.0"
-  },
+  "displayName": "AI Usage Quota Bar",
+  "version": "1.5.0",
+  "description": "AI subscription quota in the VS Code status bar.",
   "categories": [
     "Other"
   ],
   "keywords": [
+    "antigravity",
     "claude",
     "codex",
-    "usage",
+    "gemini",
     "quota",
     "rate limit",
-    "status bar"
+    "status bar",
+    "usage"
   ],
+  "homepage": "https://github.com/anthfgreco/usage-quota-bar#readme",
+  "bugs": {
+    "url": "https://github.com/anthfgreco/usage-quota-bar/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/anthfgreco/usage-quota-bar.git"
   },
-  "bugs": {
-    "url": "https://github.com/anthfgreco/usage-quota-bar/issues"
-  },
-  "homepage": "https://github.com/anthfgreco/usage-quota-bar#readme",
-  "extensionKind": [
-    "ui"
-  ],
-  "activationEvents": [
-    "onStartupFinished"
-  ],
-  "main": "./extension.js",
+  "publisher": "anthfgreco",
   "files": [
     "extension.js",
     "lib.js",
     "quota.js",
     "weekly.js",
-    "README.md",
-    "LICENSE"
+    "README.md"
   ],
+  "main": "./extension.js",
   "scripts": {
     "build:vsix": "vsce package --no-dependencies",
     "test": "node --test \"test/*.test.js\""
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^4.0.0"
   },
   "contributes": {
     "commands": [
       {
         "command": "usageQuotaBar.refresh",
         "title": "Usage Quota Bar: Refresh Now"
+      },
+      {
+        "command": "usageQuotaBar.openSettings",
+        "title": "Usage Quota Bar: Open Settings"
       }
     ],
     "configuration": {
@@ -74,7 +72,17 @@
           "default": 5,
           "minimum": 0,
           "maximum": 50,
-          "description": "Codex weekly pace tolerance: ± this many points of the weekly limit counts as on-pace (no 🔥/🧊)."
+          "description": "Weekly pace tolerance: ± this many points of the target counts as on-pace (no 🔥/🧊)."
+        },
+        "usageQuotaBar.showAntigravity": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Antigravity item (reads quota via the official agy CLI)."
+        },
+        "usageQuotaBar.agyPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the Antigravity CLI (agy) binary. Leave empty to auto-detect."
         },
         "usageQuotaBar.showClaude": {
           "type": "boolean",
@@ -89,7 +97,13 @@
       }
     }
   },
-  "devDependencies": {
-    "@vscode/vsce": "^4.0.0"
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "engines": {
+    "vscode": "^1.74.0"
   }
 }

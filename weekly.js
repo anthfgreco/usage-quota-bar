@@ -18,7 +18,14 @@ function localDayNumber(at) {
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
 }
 
-function weekStrip(events, refill, nowMs, light) {
+function refillLabel(win) {
+  const days = win > 0 ? Math.round(win / 86400) : 7;
+  if (days === 7) return "Weekly refill";
+  if (days >= 28 && days <= 31) return "Monthly refill";
+  return "Quota refill";
+}
+
+function weekStrip(events, refill, nowMs, light, labelText) {
   const colors = light
     ? { ink: "#30343a", dim: "#585d62", axis: "#a0a6ad", refill: "#24638f", credit: "#875817", surface: "#ffffff" }
     : { ink: "#e6e7e9", dim: "#bfbdc1", axis: "#71757b", refill: "#91c6ef", credit: "#f2bc73", surface: "#252526" };
@@ -56,7 +63,9 @@ function weekStrip(events, refill, nowMs, light) {
   }
   const height = refill && dailyCredits[refill.day] ? 68 : 52;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="298" height="${height}" font-family="Segoe UI, sans-serif" text-anchor="middle">${art.join("")}</svg>`;
-  return `![Seven days from today. Diamond for the weekly refill, circles for credit expiries.](data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")})`;
+  const hasCredits = dailyCredits.some(count => count > 0);
+  const alt = `Seven days from today. Diamond for the ${labelText.toLowerCase()}${hasCredits ? ", circles for credit expiries" : ""}.`;
+  return `![${alt}](data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")})`;
 }
 
 function creditLabel(count) {
@@ -80,7 +89,8 @@ function weeklySchedule({ weekly, resets, creditExpiries = [] }, nowMs, light) {
   if (!events.length) return [];
   events.sort((a, b) => a.at - b.at);
   const first = events.find(event => event.kind === "credit");
-  let strip = weekStrip(events, refill, nowMs, light);
+  const refillText = refillLabel(weekly.win);
+  let strip = weekStrip(events, refill, nowMs, light, refillText);
   if (first && refill && (first.at < refill.at || first.day === refill.day)) {
     const seconds = Math.abs(refill.at - first.at) / 1000;
     const gap = seconds < 60 ? "less than 1m" : fmtPrecise(seconds);
@@ -92,7 +102,7 @@ function weeklySchedule({ weekly, resets, creditExpiries = [] }, nowMs, light) {
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const rows = events.map(event => {
     const when = `${event.day >= STRIP_DAYS ? "Later · " : ""}${date.format(event.at)} · ${time.format(event.at)}`;
-    if (event.kind === "refill") return `◆ **${when}** Weekly refill`;
+    if (event.kind === "refill") return `◆ **${when}** ${refillText}`;
     let row = `○ **${when}** ${creditLabel(event.count)}`;
     if (event === first) {
       const left = (event.at - nowMs) / 1000;

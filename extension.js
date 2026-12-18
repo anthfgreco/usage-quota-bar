@@ -6,8 +6,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
-const { statusView } = require("./lib");
-const { parseClaudeUsage, parseCodexUsage, parseCreditExpiries, accountFromJwt } = require("./quota");
+const { TRUSTED_COMMANDS, statusView } = require("./lib");
+const { parseAntigravityUsage, parseClaudeUsage, parseCodexUsage, parseCreditExpiries, accountFromJwt } = require("./quota");
 
 function request(hostname, pathname, headers, payload) {
   const body = payload === undefined ? undefined : JSON.stringify(payload);
@@ -182,6 +182,123 @@ function createCodexFetcher() {
   };
 }
 
+function expandHome(filePath) {
+  if (filePath === "~") return os.homedir();
+  if (filePath.startsWith("~/") || filePath.startsWith("~\\")) return path.join(os.homedir(), filePath.slice(2));
+  return filePath;
+}
+
+function defaultAgyPaths() {
+  const home = os.homedir();
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
+    return [
+      path.join(localAppData, "agy", "bin", "agy.exe"),
+      path.join(home, ".gemini", "bin", "agy.exe"),
+      path.join(home, ".local", "bin", "agy.exe"),
+    ];
+  }
+  return [
+    path.join(home, ".local", "bin", "agy"),
+    path.join(home, ".gemini", "bin", "agy"),
+    "/usr/local/bin/agy",
+    "/opt/homebrew/bin/agy",
+    "/usr/bin/agy",
+  ];
+}
+
+function runAgy(binary) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true", BROWSER: "false", NO_COLOR: "1" };
+    execFile(binary, ["usage", "--json"], {
+      cwd: os.tmpdir(),
+      env,
+      timeout: 20000,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+    }, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+      } else {
+        resolve(stdout);
+      }
+    });
+  });
+}
+
+function classifyAgyError(err, explicit) {
+  if (err.code === "ENOENT") {
+    return explicit
+      ? "agy CLI not found at configured path"
+      : "agy CLI not found — install Antigravity CLI or set agyPath";
+  }
+  if (err.killed || err.code === "ETIMEDOUT") return "agy usage timed out";
+  const text = `${err.stderr || ""}\n${err.stdout || ""}\n${err.message || ""}`.toLowerCase();
+  if (/unknown command|unknown flag/.test(text)) return "update agy CLI to v1.5.22 or later";
+  if (/keyring|keychain/.test(text)) return "OS keyring locked — unlock keyring or run agy login";
+  if (/api key|gemini_api_key/.test(text)) return "unavailable with Gemini API key auth";
+  if (/not signed in|authentication required|unauthenticated|sign in|login/.test(text)) {
+    return "not signed in — run agy login or open Antigravity";
+  }
+  const code = typeof err.code === "number" ? ` (exit ${err.code})` : "";
+  return `agy usage failed${code}`;
+}
+
+function createAntigravityFetcher() {
+  let detected = null;
+  let inflight = null;
+
+  async function invoke(configuredPath) {
+    const explicit = Boolean(configuredPath);
+    const primary = explicit ? expandHome(configuredPath) : (detected || "agy");
+    try {
+      return await runAgy(primary);
+    } catch (err) {
+      if (explicit || err.code !== "ENOENT") throw err;
+      detected = null;
+      const tried = new Set([primary]);
+      for (const candidate of defaultAgyPaths()) {
+        if (tried.has(candidate) || !fs.existsSync(candidate)) continue;
+        try {
+          const out = await runAgy(candidate);
+          detected = candidate;
+          return out;
+        } catch (fallbackErr) {
+          if (fallbackErr.code !== "ENOENT") throw fallbackErr;
+        }
+      }
+      throw err;
+    }
+  }
+
+  return function fetchAntigravity(cfg) {
+    const raw = cfg?.get?.("agyPath");
+    const key = typeof raw === "string" ? raw.trim() : "";
+    if (inflight?.key === key) return inflight.promise;
+    const promise = invoke(key)
+      .then(stdout => {
+        let body;
+        try { body = JSON.parse(String(stdout || "").trim()); }
+        catch { return { error: "bad response from agy usage" }; }
+        return parseAntigravityUsage(body, Date.now());
+      })
+      .catch(err => ({ error: classifyAgyError(err, Boolean(key)) }))
+      .finally(() => { if (inflight?.promise === promise) inflight = null; });
+    inflight = { key, promise };
+    return promise;
+  };
+}
+
+function createTooltip(view) {
+  if (!view.markdown) return view.tooltip;
+  const tooltip = new vscode.MarkdownString(view.tooltip);
+  tooltip.isTrusted = { enabledCommands: TRUSTED_COMMANDS };
+  tooltip.supportThemeIcons = true;
+  return tooltip;
+}
+
 function activate(context) {
   function provider(name, priority, fetch) {
     const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, priority);
@@ -189,10 +306,18 @@ function activate(context) {
     context.subscriptions.push(item);
     return { name, item, fetch, applied: 0 };
   }
-  const providers = [provider("Claude", 100, createClaudeFetcher()), provider("Codex", 99, createCodexFetcher())];
+  const providers = [
+    provider("Antigravity", 101, createAntigravityFetcher()),
+    provider("Claude", 100, createClaudeFetcher()),
+    provider("Codex", 99, createCodexFetcher()),
+  ];
   let poll = 0;
   let timer;
   let disposed = false;
+
+  function readOptions(cfg) {
+    return { tol: cfg.get("paceTolerance"), fiveFloor: cfg.get("fiveFloor") };
+  }
 
   function render(provider) {
     const { name, item, sample, options, snapshot } = provider;
@@ -203,7 +328,7 @@ function activate(context) {
     item.text = view.text;
     item.color = new vscode.ThemeColor(view.color);
     if (view.tooltip != null) {
-      item.tooltip = view.markdown ? new vscode.MarkdownString(view.tooltip) : view.tooltip;
+      item.tooltip = createTooltip(view);
       item.accessibilityInformation = view.label ? { label: view.label } : undefined;
     }
   }
@@ -211,7 +336,6 @@ function activate(context) {
   function refresh() {
     const generation = ++poll;
     const cfg = vscode.workspace.getConfiguration("usageQuotaBar");
-    const options = { tol: cfg.get("paceTolerance"), fiveFloor: cfg.get("fiveFloor") };
     return Promise.all(providers.map(async provider => {
       if (!cfg.get(`show${provider.name}`)) {
         provider.applied = generation;
@@ -221,14 +345,21 @@ function activate(context) {
       }
       provider.item.show();
       let sample;
-      try { sample = await provider.fetch(); }
+      try { sample = await provider.fetch(cfg); }
       catch (error) { sample = { error: error.message }; }
       if (disposed || generation < provider.applied) return;
+      const current = vscode.workspace.getConfiguration("usageQuotaBar");
+      if (!current.get(`show${provider.name}`)) return;
       provider.applied = generation;
       provider.sample = sample;
-      provider.options = options;
+      provider.options = readOptions(current);
       render(provider);
     }));
+  }
+
+  function openSettings() {
+    const query = context.extension?.id ? `@ext:${context.extension.id}` : "usageQuotaBar";
+    return vscode.commands.executeCommand("workbench.action.openSettings", query);
   }
 
   function schedule() {
@@ -239,13 +370,22 @@ function activate(context) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand("usageQuotaBar.refresh", refresh),
+    vscode.commands.registerCommand("usageQuotaBar.openSettings", openSettings),
     vscode.window.onDidChangeActiveColorTheme(() => {
       for (const provider of providers) if (provider.sample?.weekly) render(provider);
     }),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (event.affectsConfiguration("usageQuotaBar")) {
+        const cfg = vscode.workspace.getConfiguration("usageQuotaBar");
+        const options = readOptions(cfg);
+        for (const provider of providers) {
+          if (cfg.get(`show${provider.name}`) && provider.sample) {
+            provider.options = options;
+            render(provider);
+          }
+        }
         schedule();
-        refresh();
+        return refresh();
       }
     }),
     { dispose() { disposed = true; clearInterval(timer); } },

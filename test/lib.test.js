@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { statusView } = require("../lib");
-const { parseClaudeUsage, parseCodexUsage, parseCreditExpiries } = require("../quota");
+const { parseAntigravityUsage, parseClaudeUsage, parseCodexUsage, parseCreditExpiries } = require("../quota");
 
 const baseTime = new Date(2026, 10, 27, 14, 22, 30).getTime();
 const options = { fiveFloor: 50, tol: 5 };
@@ -142,10 +142,123 @@ test("Week strip uses calendar dates through a clock change and labels the next 
 });
 
 test("provider errors distinguish unavailable quota from an expired Claude login", () => {
-  const error = (name, reading) => statusView(name, reading, options).tooltip;
-  assert.equal(error("Codex", parseCodexUsage({}, 503, baseTime)), "Codex: no quota windows (HTTP 503)");
-  assert.equal(error("Claude", parseClaudeUsage({}, 500, false, baseTime)), "Claude: no quota headers (HTTP 500)");
+  const error = (name, reading) => statusView(name, reading, options);
+  const codexErr = error("Codex", parseCodexUsage({}, 503, baseTime));
+  assert.equal(codexErr.label, "Codex: no quota windows (HTTP 503)");
+  assert.match(codexErr.tooltip, /Codex: no quota windows \(HTTP 503\)[\s\S]*command:usageQuotaBar\.openSettings/);
+  const claudeErr = error("Claude", parseClaudeUsage({}, 500, false, baseTime));
+  assert.equal(claudeErr.label, "Claude: no quota headers (HTTP 500)");
   for (const [status, refreshFailed] of [[401, false], [500, true]]) {
-    assert.match(error("Claude", parseClaudeUsage({}, status, refreshFailed, baseTime)), /open Claude Code to re-auth/);
+    assert.match(error("Claude", parseClaudeUsage({}, status, refreshFailed, baseTime)).tooltip, /open Claude Code to re-auth/);
   }
+  const escaped = error("Antigravity", { error: "bad [link](https://example.com) *bold*\nsecond line" });
+  assert.doesNotMatch(escaped.tooltip, /\[link\]\(https/);
+  assert.match(escaped.tooltip, /\\\[link\\\]/);
+  assert.equal(escaped.label, "Antigravity: bad [link](https://example.com) *bold* second line");
+});
+
+test("Antigravity parses agy usage JSON and renders Week strip cleanly without credit clutter", () => {
+  const now = new Date(2026, 11, 17, 23, 41, 0).getTime();
+  const weeklyReset = new Date(now + (6 * 86400 + 16 * 3600) * 1000);
+  const fiveReset = new Date(now + (2 * 3600 + 55 * 60) * 1000);
+  const payload = {
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { id: "3p-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 1 },
+              { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+            ],
+          },
+          {
+            name: "Gemini Models",
+            buckets: [
+              { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.961644, reset_time: weeklyReset.toISOString() },
+              { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.973603, reset_time: fiveReset.toISOString() },
+              { id: "disabled-bucket", window: "weekly", remaining_fraction: 0.1, disabled: true },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const reading = parseAntigravityUsage(payload, now);
+  assert.equal(reading.weekly.rem, 96, "prefers shared Gemini pool");
+  assert.equal(reading.five.rem, 97);
+  assert.equal(reading.resets, null);
+
+  const gemini = statusView("Antigravity", reading, options);
+  assert.equal(gemini.text, "🟢 Antigravity  96% (6d)");
+  const hover = plain(gemini.tooltip);
+  assert.match(hover, /^Antigravity · 96% left\s+·\s+refills in 6d 16h/);
+  assert.match(hover, /Budget 14\.4%\/day/);
+  assert.doesNotMatch(hover, /reset credit|\(Gemini\)|Claude \/ GPT/i);
+  assert.ok(hover.includes(fiveReset.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })));
+  assert.match(gemini.tooltip, /command:usageQuotaBar\.refresh[\s\S]*command:usageQuotaBar\.openSettings/);
+  assert.doesNotMatch(gemini.tooltip, /usageQuotaBar\.configure|circles for credit expiries/);
+  assert.equal(strip(gemini.tooltip).rings.length, 0);
+  assert.equal(strip(gemini.tooltip).diamond, null, "6d 16h from 11:41 PM lands on day 7 (Later)");
+  assert.match(hover, /◆\s+Later/);
+  assert.doesNotMatch(gemini.label, /command:|base64|\*\*|Claude \/ GPT/);
+
+  // An in-week refill places the blue diamond inside the 7-day strip.
+  const midWeek = { ...reading, weekly: { ...reading.weekly, reset: 4 * 86400 } };
+  assert.ok(strip(statusView("Antigravity", midWeek, options).tooltip).diamond);
+
+  // Untouched 100% bucket with missing or 1970 reset timestamp renders cleanly as full.
+  const untouched = parseAntigravityUsage({
+    groups: [{
+      name: "Gemini Models",
+      buckets: [
+        { id: "gemini-weekly", window: "weekly", remaining_fraction: 1 },
+        { id: "gemini-5h", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+      ],
+    }],
+  }, now);
+  assert.equal(untouched.weekly.reset, null);
+  assert.equal(untouched.five.reset, null);
+  const fullView = statusView("Antigravity", untouched, options);
+  assert.equal(fullView.text, "🟢 Antigravity  100%");
+  assert.match(plain(fullView.tooltip), /^Antigravity · 100% left\s+·\s+full/);
+  assert.doesNotMatch(fullView.tooltip, /data:image|refill time unknown/);
+
+  // Scarce 5h limit surfaces in the status bar and drives the dot color even with high weekly quota.
+  const strained = { ...reading, five: { rem: 18, reset: 4800, win: 18000 } };
+  const strainedView = statusView("Antigravity", strained, options);
+  assert.equal(strainedView.text, "🟡 Antigravity  96% (6d) ⏱ 18% (1h20m)");
+  assert.equal(strainedView.color, "charts.yellow");
+});
+
+test("Antigravity parser handles missing window fields, informational Workspace groups, and monthly windows", () => {
+  const inferred = parseAntigravityUsage({
+    groups: [
+      {
+        name: "Gemini 4 Argon",
+        buckets: [
+          { id: "argon-bucket", name: "Weekly Limit Remaining", remainingFraction: 0.5, resetTime: new Date(baseTime + 86400000).toISOString() },
+          { id: "argon-short", name: "Five Hour Limit Remaining", remaining: { case: "remainingFraction", value: 0.75 } },
+        ],
+      },
+    ],
+  }, baseTime);
+  assert.equal(inferred.weekly.rem, 50);
+  assert.equal(inferred.five.rem, 75);
+
+  const team = parseAntigravityUsage({
+    status: "SUCCESS",
+    command: { name: "usage", data: { groups: [{ name: "Gemini Teams Quota", buckets: [] }] } },
+  }, baseTime);
+  assert.equal(team.error, "Gemini Teams Quota (no percentage quota)");
+
+  const monthly = statusView("Codex", {
+    observedAt: baseTime,
+    weekly: { rem: 66, reset: 29 * 86400 + 2 * 3600, win: 30 * 86400 },
+    resets: 0,
+  }, options);
+  assert.match(plain(monthly.tooltip), /Monthly refill/);
+  assert.match(plain(monthly.tooltip), /30-day target 97% left/);
 });

@@ -21,6 +21,31 @@ const responses = {
   },
 };
 
+const antigravityUsage = {
+  status: "SUCCESS",
+  command: {
+    name: "usage",
+    data: {
+      groups: [
+        {
+          name: "Gemini Models",
+          buckets: [
+            { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.66, reset_time: date(30, 18, 0).toISOString() },
+            { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.84, reset_time: date(27, 17, 15).toISOString() },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          buckets: [
+            { id: "3p-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 1 },
+            { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1 },
+          ],
+        },
+      ],
+    },
+  },
+};
+
 function request({ path }, respond) {
   const req = new EventEmitter();
   req.setTimeout = () => {};
@@ -34,8 +59,17 @@ function request({ path }, respond) {
   return req;
 }
 
+function execFile(program, args, optionsOrCb, maybeCb) {
+  const cb = typeof optionsOrCb === "function" ? optionsOrCb : maybeCb;
+  if (args?.[0] === "usage" && args?.[1] === "--json") {
+    return cb(null, JSON.stringify(antigravityUsage), "");
+  }
+  cb(new Error(`No sandbox execFile fixture for ${program}`));
+}
+
 const fixtures = {
-  fs: { readFileSync: () => '{"access_token":"fixture","accessToken":"fixture"}' },
+  child_process: { execFile },
+  fs: { existsSync: () => true, readFileSync: () => '{"access_token":"fixture","accessToken":"fixture"}' },
   https: { request },
   vscode: require("vscode"),
 };

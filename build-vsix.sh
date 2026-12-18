@@ -12,7 +12,7 @@ const pkg = require("./package.json");
 const stage = process.argv[2];
 const target = path.join(stage, "extension");
 fs.mkdirSync(target);
-const names = { "README.md": "readme.md", LICENSE: "LICENSE.txt" };
+const names = { "README.md": "readme.md" };
 for (const file of ["package.json", ...pkg.files]) {
   fs.cpSync(file, path.join(target, names[file] || file), { recursive: true });
 }
@@ -35,14 +35,12 @@ fs.writeFileSync(path.join(stage, "extension.vsixmanifest"), `<?xml version="1.0
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${xml(pkg.engines.vscode)}"/>
       <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="${xml(pkg.extensionKind.join(","))}"/>
     </Properties>
-    <License>extension/LICENSE.txt</License>
   </Metadata>
   <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
   <Dependencies/>
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/readme.md" Addressable="true"/>
-    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true"/>
   </Assets>
 </PackageManifest>`);
 console.log(`${pkg.name}-${pkg.version}.vsix`);
@@ -55,7 +53,6 @@ cat > "$stage/[Content_Types].xml" <<'XML'
   <Default Extension=".json" ContentType="application/json"/>
   <Default Extension=".js" ContentType="application/javascript"/>
   <Default Extension=".md" ContentType="text/markdown"/>
-  <Default Extension=".txt" ContentType="text/plain"/>
   <Default Extension=".vsixmanifest" ContentType="text/xml"/>
 </Types>
 XML

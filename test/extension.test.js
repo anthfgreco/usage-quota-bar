@@ -16,14 +16,21 @@ function deferred() {
   return { promise, resolve };
 }
 
-function setupHost(t, settings, respond) {
+function setupHost(t, settings, respond, onExec) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "usage-quota-test-"));
+  const previousLocalAppData = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = path.join(home, "AppData", "Local");
   const subscriptions = [];
   const items = [];
   const firstPaint = deferred();
   const commands = new Map();
   const requests = [];
+  const execs = [];
+  const executed = [];
   let onTheme, onConfig;
+  const fireConfig = keys => onConfig({
+    affectsConfiguration: section => section === "usageQuotaBar" || keys.some(key => section === "usageQuotaBar." + key),
+  });
   const vscode = {
     window: {
       activeColorTheme: { kind: 2 },
@@ -43,12 +50,18 @@ function setupHost(t, settings, respond) {
     },
     workspace: {
       getConfiguration(section) {
-        return { get(key) { return settings[key] ?? manifest.contributes.configuration.properties[section + "." + key].default; } };
+        return {
+          get(key) { return settings[key] ?? manifest.contributes.configuration.properties[section + "." + key].default; },
+        };
       },
       onDidChangeConfiguration(callback) { onConfig = callback; return { dispose() {} }; },
     },
     commands: {
       registerCommand(id, callback) { commands.set(id, callback); return { dispose() { commands.delete(id); } }; },
+      executeCommand(id, ...args) {
+        executed.push({ id, args });
+        if (commands.has(id)) return commands.get(id)(...args);
+      },
     },
     StatusBarAlignment: { Right: 2 },
     ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
@@ -77,7 +90,19 @@ function setupHost(t, settings, respond) {
   };
   const replacements = {
     vscode, https, os: { ...os, homedir: () => home },
-    child_process: { execFile(_program, _args, callback) { callback(new Error("No fixture Keychain")); } },
+    child_process: {
+      execFile(program, args, optionsOrCb, maybeCb) {
+        const options = typeof optionsOrCb === "function" ? {} : optionsOrCb;
+        const callback = typeof optionsOrCb === "function" ? optionsOrCb : maybeCb;
+        const call = { program, args, options };
+        execs.push(call);
+        if (!onExec) return callback(new Error("No fixture CLI"));
+        Promise.resolve(onExec(call)).then(
+          result => callback(null, result?.stdout ?? "", result?.stderr ?? ""),
+          err => callback(err, err?.stdout ?? "", err?.stderr ?? ""),
+        );
+      },
+    },
   };
   const originalLoad = Module._load;
   const entry = require.resolve("../extension");
@@ -93,16 +118,22 @@ function setupHost(t, settings, respond) {
     for (const disposable of subscriptions.splice(0)) disposable.dispose();
     extension.deactivate?.();
   };
-  t.after(() => { dispose(); fs.rmSync(home, { force: true, recursive: true }); });
+  t.after(() => {
+    dispose();
+    if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previousLocalAppData;
+    fs.rmSync(home, { force: true, recursive: true });
+  });
   return {
-    requests, dispose,
-    start() { extension.activate({ subscriptions }); return firstPaint.promise; },
+    home, requests, execs, executed, dispose,
+    start() { extension.activate({ subscriptions, extension: { id: "anthfgreco.usage-quota-bar" } }); return firstPaint.promise; },
     item(name) { return items.find(item => item.text.includes(name)); },
+    command(id, ...args) { return commands.get(id)(...args); },
     refresh() { return commands.get("usageQuotaBar.refresh")(); },
     theme(kind) { vscode.window.activeColorTheme.kind = kind; onTheme(vscode.window.activeColorTheme); },
     configure(values) {
       Object.assign(settings, values);
-      return onConfig({ affectsConfiguration: section => section === "usageQuotaBar" || Object.keys(values).some(key => section === "usageQuotaBar." + key) });
+      return fireConfig(Object.keys(values));
     },
     credential(file, record) {
       const target = path.join(home, file);
@@ -129,7 +160,7 @@ test("Codex polls share credit details until the account, balance or nearest dea
   let balance = 4, status = 200;
   let expires = [now + 45000, now + 9 * 86400000];
   const detailEntered = deferred(), detailReady = deferred();
-  const host = setupHost(t, { showClaude: false }, async req => {
+  const host = setupHost(t, { showAntigravity: false, showClaude: false }, async req => {
     if (req.path === usagePath) return { data: weekly(50, balance) };
     if (req.path !== creditsPath) throw Error("Unexpected URL");
     detailEntered.resolve();
@@ -187,7 +218,7 @@ test("weekly hover updates on a fresh reading, theme change, failure or switch t
   let now = Date.UTC(2026, 8, 28, 12);
   t.mock.method(Date, "now", () => now);
   let payload = weekly(17, 0, 480000);
-  const host = setupHost(t, { showClaude: false }, () => {
+  const host = setupHost(t, { showAntigravity: false, showClaude: false }, () => {
     if (!payload) throw Error("offline");
     return { data: payload };
   });
@@ -219,16 +250,17 @@ test("weekly hover updates on a fresh reading, theme change, failure or switch t
 
   payload = null;
   await host.refresh();
-  assert.equal(item.tooltip, "Codex: offline");
-  assert.equal(item.accessibilityInformation, undefined);
+  assert.match(item.tooltip.value, /^Codex: offline/);
+  assert.equal(item.accessibilityInformation.label, "Codex: offline");
   const errorWrites = item.writes;
   await host.refresh();
   assert.equal(item.writes, errorWrites);
   payload = { rate_limit: { primary_window: { used_percent: 85, reset_after_seconds: 2400 }, secondary_window: { used_percent: 10, reset_after_seconds: 500000 } } };
   await host.refresh();
-  assert.match(item.tooltip, /5h: 15% left/);
+  assert.match(item.tooltip.value, /5h: 15% left/);
   assert.match(item.text, /⏱ 15% \(40m\)/);
-  assert.equal(item.accessibilityInformation, undefined);
+  assert.match(item.accessibilityInformation.label, /5h 15% left/);
+  assert.doesNotMatch(item.accessibilityInformation.label, /command:/);
 });
 
 test("Claude refreshes expiring file credentials and keeps their shape and unrelated metadata", { timeout: 5000 }, async t => {
@@ -241,7 +273,7 @@ test("Claude refreshes expiring file credentials and keeps their shape and unrel
     "anthropic-ratelimit-unified-7d-reset": new Date(now + 500000000).toISOString(),
   };
   let rotate = true;
-  const host = setupHost(t, { showCodex: false }, req => req.path === "/v1/oauth/token"
+  const host = setupHost(t, { showAntigravity: false, showCodex: false }, req => req.path === "/v1/oauth/token"
     ? { data: { access_token: "fresh", ...(rotate ? { refresh_token: "rotated" } : {}), expires_in: 28800 } }
     : { headers });
   const oauth = { accessToken: "expired", refreshToken: "keep", expiresAt: now - 60000, scopes: ["user:inference"] };
@@ -252,7 +284,7 @@ test("Claude refreshes expiring file credentials and keeps their shape and unrel
   assert.deepEqual(JSON.parse(tokenRequest.body), { grant_type: "refresh_token", refresh_token: "keep", client_id: "9d1c250a-e61b-44d9-88ed-5944d1962f5e" });
   const probe = host.requests.find(req => req.path === "/v1/messages");
   assert.equal(probe.headers.authorization, "Bearer fresh");
-  const tooltip = host.item("Claude").tooltip;
+  const tooltip = host.item("Claude").tooltip.value;
   assert.match(tooltip, /80% left[\s\S]*90% left/);
   const clock = { hour: "numeric", minute: "2-digit" };
   assert.ok(tooltip.includes(new Date(now + 3600000).toLocaleTimeString(undefined, clock)), "epoch reset time");
@@ -273,7 +305,7 @@ test("Claude refreshes expiring file credentials and keeps their shape and unrel
 
 test("switching Claude accounts during renewal keeps each token with its own account", { timeout: 5000 }, async t => {
   const entered = deferred(), release = deferred();
-  const host = setupHost(t, { showCodex: false }, async req => {
+  const host = setupHost(t, { showAntigravity: false, showCodex: false }, async req => {
     if (req.path !== "/v1/oauth/token") return { headers: { "anthropic-ratelimit-unified-5h-utilization": "0.25" } };
     const { refresh_token } = JSON.parse(req.body);
     if (refresh_token === "refresh-A") {
@@ -300,7 +332,7 @@ test("switching Claude accounts during renewal keeps each token with its own acc
 
 test("a late poll cannot overwrite a newer reading, re-show a disabled provider, or update a disposed item", { timeout: 5000 }, async t => {
   let pending, entered;
-  const host = setupHost(t, { showClaude: false }, async () => {
+  const host = setupHost(t, { showAntigravity: false, showClaude: false }, async () => {
     if (pending) {
       const response = pending;
       pending = null;
@@ -341,4 +373,137 @@ test("a late poll cannot overwrite a newer reading, re-show a disabled provider,
   host.dispose();
   await third.finish();
   assert.equal(item.writes, lastWrites);
+});
+
+function agyReport(now, geminiFraction = 0.96, partnerFraction = 1) {
+  return JSON.stringify({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              { id: "gemini-weekly", window: "weekly", remaining_fraction: geminiFraction, reset_time: new Date(now + 4 * 86400000).toISOString() },
+              { id: "gemini-5h", window: "5h", remaining_fraction: 0.92, reset_time: new Date(now + 3 * 3600000).toISOString() },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { id: "3p-weekly", window: "weekly", remaining_fraction: partnerFraction },
+              { id: "3p-5h", window: "5h", remaining_fraction: partnerFraction },
+            ],
+          },
+        ],
+      },
+    },
+  });
+}
+
+test("Antigravity polls agy CLI safely, coalesces overlapping polls, falls back to standard paths, and keeps hovers stable", { timeout: 5000 }, async t => {
+  const now = new Date(2026, 11, 17, 23, 41, 0).getTime();
+  t.mock.method(Date, "now", () => now);
+  const entered = deferred(), release = deferred();
+  let holdNext = false;
+  let mode = "fallback";
+  const host = setupHost(t, { showClaude: false, showCodex: false }, () => ({}), async call => {
+    if (mode === "fallback" && call.program === "agy") {
+      throw Object.assign(new Error("spawn agy ENOENT"), { code: "ENOENT" });
+    }
+    if (mode === "auth") {
+      throw Object.assign(new Error("exit 1"), { code: 1, stderr: "Error: authentication required (https://secret.example/token)" });
+    }
+    if (mode === "old") {
+      throw Object.assign(new Error("exit 1"), { code: 1, stderr: 'unknown command "usage" for "agy"' });
+    }
+    if (mode === "explicit-missing") {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    }
+    if (holdNext) {
+      holdNext = false;
+      entered.resolve();
+      await release.promise;
+    }
+    return { stdout: agyReport(now) };
+  });
+
+  // Stage a fallback agy binary under ~/.gemini/bin so PATH ENOENT discovers and caches it.
+  const fallbackName = process.platform === "win32" ? "agy.exe" : "agy";
+  const fallbackBin = path.join(host.home, ".gemini", "bin", fallbackName);
+  fs.mkdirSync(path.dirname(fallbackBin), { recursive: true });
+  fs.writeFileSync(fallbackBin, "");
+
+  await host.start();
+  const item = host.item("Antigravity");
+  assert.equal(item.command, undefined, "clicking the status bar item does not open a menu");
+  assert.equal(item.text, "🟢 Antigravity  96% (4d) 🧊+39");
+  assert.equal(item.tooltip.supportThemeIcons, true);
+  assert.deepEqual(item.tooltip.isTrusted, {
+    enabledCommands: ["usageQuotaBar.refresh", "usageQuotaBar.openSettings"],
+  });
+  assert.equal(host.execs.length, 2, "PATH ENOENT falls back to installed binary");
+  assert.equal(host.execs[1].program, fallbackBin);
+  assert.equal(host.execs[1].options.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+  assert.equal(host.execs[1].options.env.BROWSER, "false");
+  assert.equal(host.execs[1].options.windowsHide, true);
+
+  // Subsequent identical polls reuse cached binary and skip tooltip reassignment.
+  const writesBefore = item.writes;
+  await host.refresh();
+  assert.equal(host.execs.length, 3, "cached fallback binary avoids repeating PATH ENOENT");
+  assert.equal(host.execs[2].program, fallbackBin);
+  assert.equal(item.writes, writesBefore, "identical reading leaves open hover untouched");
+
+  // Theme switch repaints SVG without spawning agy again.
+  const darkHover = item.tooltip.value;
+  host.theme(1);
+  assert.notEqual(item.tooltip.value, darkHover);
+  assert.equal(host.execs.length, 3);
+
+  // Overlapping polls coalesce into one CLI execution.
+  holdNext = true;
+  const first = host.refresh();
+  await entered.promise;
+  const second = host.refresh();
+  release.resolve();
+  await Promise.all([first, second]);
+  assert.equal(host.execs.length, 4);
+
+  // Error classification hides raw stderr URLs and respects explicit agyPath without falling back.
+  mode = "auth";
+  await host.refresh();
+  assert.match(item.tooltip.value, /not signed in — run agy login or open Antigravity/);
+  assert.doesNotMatch(item.tooltip.value, /secret\.example/);
+
+  mode = "old";
+  await host.refresh();
+  assert.match(item.tooltip.value, /update agy CLI to v1\.5\.22 or later/);
+
+  mode = "explicit-missing";
+  const beforeExplicit = host.execs.length;
+  await host.configure({ agyPath: "~/missing/agy" });
+  assert.equal(host.execs.length, beforeExplicit + 1, "explicit agyPath never falls through to another binary");
+  assert.match(item.tooltip.value, /agy CLI not found at configured path/);
+});
+
+test("popover settings action opens extension settings", { timeout: 5000 }, async t => {
+  const now = new Date(2026, 11, 17, 23, 41, 0).getTime();
+  t.mock.method(Date, "now", () => now);
+  const host = setupHost(
+    t,
+    { showAntigravity: true, showClaude: false, showCodex: false },
+    () => ({}),
+    () => ({ stdout: agyReport(now, 0.72, 1) }),
+  );
+  await host.start();
+  const agItem = host.item("Antigravity");
+  assert.match(agItem.tooltip.value, /\*\*Antigravity · 72% left\*\*/);
+
+  await host.command("usageQuotaBar.openSettings");
+  assert.deepEqual(host.executed.at(-1), {
+    id: "workbench.action.openSettings",
+    args: ["@ext:anthfgreco.usage-quota-bar"],
+  });
 });

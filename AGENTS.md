@@ -1,6 +1,6 @@
 # Usage Quota Bar
 
-- `extension.js` owns all VS Code, filesystem and network access, polling and credit caching. Read credentials locally from `~/.claude/.credentials.json` (macOS Keychain fallback) and `~/.codex/auth.json`. Never embed secrets.
+- `extension.js` owns all VS Code, filesystem, CLI and network access, polling and credit caching. Read credentials locally from `~/.claude/.credentials.json` (macOS Keychain fallback) and `~/.codex/auth.json`, and read Antigravity quota via `agy usage --json`. Never embed secrets.
 - Plain Node only: `quota.js` parses provider readings, `lib.js` builds status text and accessible labels and gates hover writes, `weekly.js` draws the Week strip and orders deadlines. Zero runtime dependencies.
 - Reassigning a tooltip can dismiss an open hover (vscode#128887). Compare displayed content before assignment and derive countdowns from readings. Test native write counts and marker alignment. [Testing guide](docs/testing.md)
 - `npm test` runs all offline suites. `node --test test/<name>.test.js` runs one.
