@@ -35,10 +35,13 @@
   "main": "./extension.js",
   "scripts": {
     "build:vsix": "vsce package --no-dependencies",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "test": "node --test \"test/*.test.js\""
   },
   "devDependencies": {
-    "@vscode/vsce": "^4.0.0"
+    "@vscode/vsce": "^4.0.0",
+    "oxfmt": "^0.83.0"
   },
   "contributes": {
     "commands": [

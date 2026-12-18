@@ -2,22 +2,32 @@
 
 // Only the packaged entry gets the fixture clock, credential reader and transport.
 const fs = require("node:fs");
+const path = require("node:path");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
 const { EventEmitter } = require("node:events");
 const { Readable } = require("node:stream");
+
 const entry = require.resolve(require("./package.json").sandboxEntry);
 const fromEntry = createRequire(entry);
-const date = (day, hour, minute = 0, second = 0) => new Date(2026, 10, day, hour, minute, second);
-const now = +date(27, 14, 22, 30);
-const dates = [date(28, 16), date(30, 18), date(30, 18), new Date(2026, 11, 7, 12)];
+
+const nov = (day, hour, minute = 0, second = 0) => new Date(2026, 10, day, hour, minute, second);
+const now = nov(27, 14, 22, 30).getTime();
+const creditExpiries = [nov(28, 16), nov(30, 18), nov(30, 18), new Date(2026, 11, 7, 12)];
+
 const responses = {
   "/backend-api/wham/usage": {
-    rate_limit: { primary_window: { used_percent: 73, limit_window_seconds: 604800, reset_at: +date(28, 17, 59) / 1000 } },
-    rate_limit_reset_credits: { available_count: dates.length },
+    rate_limit: {
+      primary_window: {
+        used_percent: 73,
+        limit_window_seconds: 604800,
+        reset_at: nov(28, 17, 59).getTime() / 1000,
+      },
+    },
+    rate_limit_reset_credits: { available_count: creditExpiries.length },
   },
   "/backend-api/wham/rate-limit-reset-credits": {
-    credits: dates.map(at => ({ status: "available", expires_at: at.toISOString() })),
+    credits: creditExpiries.map((at) => ({ status: "available", expires_at: at.toISOString() })),
   },
 };
 
@@ -30,14 +40,31 @@ const antigravityUsage = {
         {
           name: "Gemini Models",
           buckets: [
-            { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.66, reset_time: date(30, 18, 0).toISOString() },
-            { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.84, reset_time: date(27, 17, 15).toISOString() },
+            {
+              id: "gemini-weekly",
+              name: "Weekly Limit Remaining",
+              window: "weekly",
+              remaining_fraction: 0.66,
+              reset_time: nov(30, 18, 0).toISOString(),
+            },
+            {
+              id: "gemini-5h",
+              name: "Five Hour Limit Remaining",
+              window: "5h",
+              remaining_fraction: 0.84,
+              reset_time: nov(27, 17, 15).toISOString(),
+            },
           ],
         },
         {
           name: "Claude and GPT models",
           buckets: [
-            { id: "3p-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 1 },
+            {
+              id: "3p-weekly",
+              name: "Weekly Limit Remaining",
+              window: "weekly",
+              remaining_fraction: 1,
+            },
             { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1 },
           ],
         },
@@ -46,12 +73,12 @@ const antigravityUsage = {
   },
 };
 
-function request({ path }, respond) {
+function request({ path: pathname }, respond) {
   const req = new EventEmitter();
   req.setTimeout = () => {};
   req.end = () => {
-    if (!Object.hasOwn(responses, path)) throw new Error(`No sandbox response for ${path}`);
-    const res = Readable.from([JSON.stringify(responses[path])]);
+    if (!Object.hasOwn(responses, pathname)) throw new Error(`No sandbox response for ${pathname}`);
+    const res = Readable.from([JSON.stringify(responses[pathname])]);
     res.statusCode = 200;
     res.headers = {};
     respond(res);
@@ -67,12 +94,28 @@ function execFile(program, args, optionsOrCb, maybeCb) {
   cb(new Error(`No sandbox execFile fixture for ${program}`));
 }
 
+class FixtureDate extends Date {
+  constructor(...args) {
+    super(...(args.length === 0 ? [now] : args));
+  }
+
+  static now() {
+    return now;
+  }
+}
+
 const fixtures = {
   child_process: { execFile },
-  fs: { existsSync: () => true, readFileSync: () => '{"access_token":"fixture","accessToken":"fixture"}' },
+  fs: { readFileSync: () => '{"access_token":"fixture"}' },
   https: { request },
   vscode: require("vscode"),
 };
-const load = id => fixtures[id.replace(/^node:/, "")] ?? fromEntry(id);
-const start = vm.compileFunction(fs.readFileSync(entry, "utf8"), ["require", "module", "exports", "Date", "__filename", "__dirname"], { filename: entry });
-start(load, module, module.exports, class extends Date { static now() { return now; } }, entry, require("node:path").dirname(entry));
+
+const load = (id) => fixtures[id.replace(/^node:/, "")] ?? fromEntry(id);
+// Execute the real packaged extension entry inside a sandbox with our fixture globals and forward its exports.
+const start = vm.compileFunction(
+  fs.readFileSync(entry, "utf8"),
+  ["require", "module", "exports", "Date", "__filename", "__dirname"],
+  { filename: entry },
+);
+start(load, module, module.exports, FixtureDate, entry, path.dirname(entry));

@@ -20,7 +20,10 @@
       display: grid;
       align-items: center;
       justify-items: center;
-      font: 13px/1.4 "Segoe UI", system-ui, sans-serif;
+      font:
+        13px/1.4 "Segoe UI",
+        system-ui,
+        sans-serif;
       color: var(--ink);
       font-variant-numeric: tabular-nums;
     }
@@ -147,7 +150,10 @@
       border: 1.5px solid var(--expiry);
       border-radius: 50%;
       color: var(--ink);
-      font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
+      font:
+        600 11px/1 "Segoe UI",
+        system-ui,
+        sans-serif;
     }
     #quota-reset-timeline .qr-stacked {
       top: 57px;
@@ -178,8 +184,12 @@
       font-weight: 600;
       text-align: center;
     }
-    #quota-reset-timeline .qr-refill { color: var(--refill); }
-    #quota-reset-timeline .qr-expiry { color: var(--expiry); }
+    #quota-reset-timeline .qr-refill {
+      color: var(--refill);
+    }
+    #quota-reset-timeline .qr-expiry {
+      color: var(--expiry);
+    }
     #quota-reset-timeline .qr-when {
       font-weight: 600;
     }
@@ -208,19 +218,31 @@
       line-height: 16px;
     }
     @media (max-width: 385px) {
-      #quota-reset-timeline { --stage-height: 313px; }
-      #quota-reset-timeline .qr-stage { padding-inline: 4px; }
-      #quota-reset-timeline .qr-hover { padding-inline: 10px; }
-      #quota-reset-timeline .qr-event { column-gap: 4px; }
+      #quota-reset-timeline {
+        --stage-height: 313px;
+      }
+      #quota-reset-timeline .qr-stage {
+        padding-inline: 4px;
+      }
+      #quota-reset-timeline .qr-hover {
+        padding-inline: 10px;
+      }
+      #quota-reset-timeline .qr-event {
+        column-gap: 4px;
+      }
     }
   </style>
 
   <div class="viz-carousel viz-dotted-background" aria-label="Codex status bar timeline designs">
     <section data-variant="Week ahead" aria-label="Seven-day timeline">
-      <div class="qr-stage"><div class="qr-demo" data-view="week" aria-label="Week ahead hover"></div></div>
+      <div class="qr-stage">
+        <div class="qr-demo" data-view="week" aria-label="Week ahead hover"></div>
+      </div>
     </section>
     <section data-variant="Through last expiry" aria-label="Timeline through the last dated credit">
-      <div class="qr-stage"><div class="qr-demo" data-view="all" aria-label="Full expiry timeline hover"></div></div>
+      <div class="qr-stage">
+        <div class="qr-demo" data-view="all" aria-label="Full expiry timeline hover"></div>
+      </div>
     </section>
   </div>
 
@@ -247,20 +269,26 @@
       const frame = root.querySelector("#quota-reset-frame");
       const refill = { day: 1, minute: 1079, type: "refill", label: "Weekly refill" };
       const fromScreenshot = [
-        { day: 3, minute: null, type: "expiry", label: "First credit expires" }
+        { day: 3, minute: null, type: "expiry", label: "First credit expires" },
       ];
       const illustrative = [
         { day: 1, minute: 960, type: "expiry", count: 1, label: "1 credit expires" },
         { day: 3, minute: 1080, type: "expiry", count: 2, label: "2 credits expire" },
-        { day: 10, minute: 720, type: "expiry", count: 1, label: "1 credit expires" }
+        { day: 10, minute: 720, type: "expiry", count: 1, label: "1 credit expires" },
       ];
       const calendar = new Intl.DateTimeFormat("en-US", {
-        weekday: "short", month: "short", day: "numeric", timeZone: "UTC"
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
       });
       const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
       const month = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
       const clock = new Intl.DateTimeFormat("en-US", {
-        hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC"
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+        timeZone: "UTC",
       });
       // These are local calendar labels from the example. UTC arithmetic preserves
       // the same labels for viewers in any time zone.
@@ -281,28 +309,37 @@
         return element;
       }
       function drawPlot(plot, lastDay, events) {
-        const within = events.filter(event => event.day <= lastDay);
-        const position = day => (100 * day / lastDay) + "%";
+        const within = events.filter((event) => event.day <= lastDay);
+        const position = (day) => (100 * day) / lastDay + "%";
         plot.replaceChildren();
-        plot.setAttribute("aria-label", "Timeline by calendar day. " + within.map(event => when(event) + ", " + event.label).join(". "));
+        plot.setAttribute(
+          "aria-label",
+          "Timeline by calendar day. " +
+            within.map((event) => when(event) + ", " + event.label).join(". "),
+        );
         add(plot, "span", "qr-rail");
         add(plot, "span", "qr-until").style.width = position(refill.day);
-        const ticks = lastDay <= 6
-          ? Array.from({ length: lastDay + 1 }, (_, day) => day)
-          : [0, 3, 6, lastDay];
+        const ticks =
+          lastDay <= 6 ? Array.from({ length: lastDay + 1 }, (_, day) => day) : [0, 3, 6, lastDay];
         for (const day of ticks) {
           const date = dateAt(day);
           const tick = add(plot, "span", "qr-tick" + (day === 0 ? " qr-today" : ""));
           tick.style.left = position(day);
           add(tick, "span", "", day === 0 ? "Today" : weekday.format(date));
-          const dateLabel = lastDay > 6 ? month.format(date) + " " + date.getUTCDate() : date.getUTCDate();
+          const dateLabel =
+            lastDay > 6 ? month.format(date) + " " + date.getUTCDate() : date.getUTCDate();
           add(tick, "strong", "", dateLabel);
         }
         add(plot, "span", "qr-point qr-now").style.left = position(0);
         for (const event of within) {
           const stacked = event.type === "expiry" && event.day === refill.day;
           const label = event.count > 1 ? String(event.count) : "";
-          const point = add(plot, "span", "qr-point qr-dot-" + event.type + (stacked ? " qr-stacked" : ""), label);
+          const point = add(
+            plot,
+            "span",
+            "qr-point qr-dot-" + event.type + (stacked ? " qr-stacked" : ""),
+            label,
+          );
           point.style.left = position(event.day);
         }
       }
@@ -310,7 +347,12 @@
         list.replaceChildren();
         for (const event of events) {
           const row = add(list, "li", "qr-event");
-          const key = add(row, "span", "qr-key qr-" + event.type, event.type === "refill" ? "◆" : "○");
+          const key = add(
+            row,
+            "span",
+            "qr-key qr-" + event.type,
+            event.type === "refill" ? "◆" : "○",
+          );
           key.setAttribute("aria-hidden", "true");
           add(row, "span", "qr-when", when(event));
           add(row, "span", "qr-what", event.label);
@@ -324,7 +366,7 @@
           const example = state.dates === "Four-credit example";
           const credits = example ? illustrative : fromScreenshot;
           const events = [refill, ...credits].sort((a, b) => a.day - b.day || a.minute - b.minute);
-          const lastDay = week ? 6 : Math.max(...events.map(event => event.day));
+          const lastDay = week ? 6 : Math.max(...events.map((event) => event.day));
           drawPlot(demo.querySelector(".qr-plot"), lastDay, events);
           drawEvents(demo.querySelector(".qr-events"), events);
           demo.querySelector(".qr-note").textContent = example
@@ -336,7 +378,10 @@
         render();
         if (globalThis.Tweak) {
           const tweak = new globalThis.Tweak({ container: demo, onChange: render });
-          tweak.addSelect(state, "dates", { label: "Credit dates", options: ["From screenshot", "Four-credit example"] });
+          tweak.addSelect(state, "dates", {
+            label: "Credit dates",
+            options: ["From screenshot", "Four-credit example"],
+          });
           tweak.addToggle(state, "pace", { label: "Show pace budgets" });
         }
       }
